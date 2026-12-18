@@ -225,6 +225,26 @@ test("every escape-time color mapping produces palette colors", () => {
   assert.ok(PALETTE_NAMES.length >= 2);
 });
 
+test("log cycles colors values below 1 like the GPU does, not black", () => {
+  const { renderBand, buildLut } = core;
+  // Far outside the set the smooth escape value drops below 1 (log < 0).
+  const width = 32, rows = 2, step = 1e4, xmin = 7e4;
+  const lut = buildLut("ultra");
+  const vals = [];
+  for (let p = 0; p < width * rows; p++) vals.push(core.orbitValue(xmin + (p % width) * step, Math.floor(p / width) * step, 500, true));
+  assert.ok(vals.every((v) => v > 0 && v < 1), "expected smooth values below 1");
+  vals.sort((a, b) => a - b);
+  const quantiles = Array.from({ length: 257 }, (_, i) => vals[Math.floor((i / 256) * (vals.length - 1))]);
+  const out = renderBand({ width, y0: 0, rows, xmin, ymin: 0, step, iterations: 500, smooth: true, hd: false,
+    lo: vals[0], hi: vals[vals.length - 1], quantiles, map: 3 }, lut, null);
+  const colors = new Set();
+  for (let i = 0; i < lut.length; i += 3) colors.add(`${lut[i]},${lut[i + 1]},${lut[i + 2]}`);
+  for (let o = 0; o < out.length; o += 4) {
+    const c = `${out[o]},${out[o + 1]},${out[o + 2]}`;
+    assert.ok(colors.has(c) && c !== "0,0,0", `pixel ${o / 4}: ${c} should be a palette color`);
+  }
+});
+
 test("tour stop names are unique", () => {
   const names = LOCATIONS.map((l) => l[4]);
   assert.equal(new Set(names).size, names.length);

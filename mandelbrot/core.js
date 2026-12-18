@@ -388,7 +388,10 @@ function renderBand(job, lut, ref, values) {
     if (smooth && map === 1) {
       s = 0.5 * rank + 0.5 * Math.sqrt(Math.min(Math.max((Math.log(value) - logLo) / logSpan, 0), 1));
     } else if (smooth && (map === 2 || map === 3)) {
-      const x = (map === 2 ? rank * 3 : Math.log(value) * 6) % 2;
+      // Wrapped into [0, 2) like GLSL mod() (JS % keeps the sign, and a
+      // value below 1 has a negative log).
+      const v = map === 2 ? rank * 3 : Math.log(value) * 6;
+      const x = ((v % 2) + 2) % 2;
       s = x > 1 ? 2 - x : x;
     }
     const li = Math.round(s * top) * 3;

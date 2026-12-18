@@ -253,6 +253,15 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       assert.deepEqual(JSON.parse(await page.evaluate("JSON.stringify({ mode, paused })")), { mode: "tour", paused: false });
     });
 
+    await t.test("shift-click stops zooming out at the same limit as wheel and pinch", async () => {
+      await render(page, `${base}?at=-0.75,0,6.75`);
+      const r = JSON.parse(await page.evaluate(`(() => {
+        for (let i = 0; i < 3; i++) zoom(stage.clientWidth / 2, stage.clientHeight / 2, 4);
+        return JSON.stringify({ d: view[2], max: camera.MAX_DISTANCE });
+      })()`));
+      assert.equal(r.d, r.max);
+    });
+
     await t.test("tour order: each round visits every stop once, neighbors apart", async () => {
       const bad = await page.evaluate(`(() => {
         const problems = [];
