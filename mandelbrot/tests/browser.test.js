@@ -180,6 +180,41 @@ const VIEWS = [
   { name: "off-center neck view", query: "at=-1.25065946995669,0.02012025532361,4.392e-10,3" },
 ];
 
+// Records, for every GPU frame drawn, the share of pixels that changed by more
+// than 64 (of 255) from the frame before reprojected to the new camera, in
+// window.__jumps (tools/frame-jumps.js measures the same).
+const JUMP_HOOK = `(() => {
+    const c = gpuRenderer.canvas, gl = c.getContext("webgl2"), clr = gl.clear.bind(gl);
+    let drew = false, prev = null, prevCam = null;
+    gl.clear = (m) => { if (!gl.getParameter(gl.FRAMEBUFFER_BINDING)) drew = true; clr(m); };
+    const frame = gpuRenderer.frame;
+    window.__jumps = [];
+    gpuRenderer.frame = (cam) => {
+      drew = false;
+      frame(cam);
+      if (!drew) return;
+      const W = c.width, H = c.height, px = new Uint8Array(W * H * 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      if (prev) {
+        const step = cam.distance / 3 / W, pstep = prevCam.distance / 3 / W;
+        const dcx = bigToDouble(bigSub(cam.center.x, prevCam.center.x)), dcy = bigToDouble(bigSub(cam.center.y, prevCam.center.y));
+        let big = 0, m = 0;
+        for (let sy = 4; sy < H - 4; sy += 3) for (let sx = 4; sx < W - 4; sx += 3) {
+          const psx = Math.round(W / 2 + ((sx - W / 2) * step + dcx) / pstep);
+          const psy = Math.round(H / 2 + ((sy - H / 2) * step + dcy) / pstep);
+          if (psx < 0 || psy < 0 || psx >= W || psy >= H) continue;
+          const a = 4 * ((H - 1 - sy) * W + sx), b = 4 * ((H - 1 - psy) * W + psx);
+          m++;
+          if ((Math.abs(px[a] - prev[b]) + Math.abs(px[a + 1] - prev[b + 1]) + Math.abs(px[a + 2] - prev[b + 2])) / 3 > 64) big++;
+        }
+        window.__jumps.push(m ? big / m : 0);
+      }
+      prev = px; prevCam = cam;
+    };
+    return true;
+  })()`;
+
 test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found (set CHROME)", timeout: 600000 }, async (t) => {
   const server = await serve(SITE);
   const base = `http://127.0.0.1:${server.address().port}/mandelbrot/`;
@@ -297,38 +332,8 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       // image (gpu.js `hold`), the first draft repainted the minibrot's halo
       // at the base iteration count (black filaments, new colors): 0.25 or more.
       await render(page, `${base}?location=4&once`);
-      await page.evaluate(`(() => {
-        const c = gpuRenderer.canvas, gl = c.getContext("webgl2"), clr = gl.clear.bind(gl);
-        let drew = false, prev = null, prevCam = null;
-        gl.clear = (m) => { if (!gl.getParameter(gl.FRAMEBUFFER_BINDING)) drew = true; clr(m); };
-        const frame = gpuRenderer.frame;
-        window.__jumps = [];
-        gpuRenderer.frame = (cam) => {
-          drew = false;
-          frame(cam);
-          if (!drew) return;
-          const W = c.width, H = c.height, px = new Uint8Array(W * H * 4);
-          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-          gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
-          if (prev) {
-            const step = cam.distance / 3 / W, pstep = prevCam.distance / 3 / W;
-            const dcx = bigToDouble(bigSub(cam.center.x, prevCam.center.x)), dcy = bigToDouble(bigSub(cam.center.y, prevCam.center.y));
-            let big = 0, m = 0;
-            for (let sy = 4; sy < H - 4; sy += 3) for (let sx = 4; sx < W - 4; sx += 3) {
-              const psx = Math.round(W / 2 + ((sx - W / 2) * step + dcx) / pstep);
-              const psy = Math.round(H / 2 + ((sy - H / 2) * step + dcy) / pstep);
-              if (psx < 0 || psy < 0 || psx >= W || psy >= H) continue;
-              const a = 4 * ((H - 1 - sy) * W + sx), b = 4 * ((H - 1 - psy) * W + psx);
-              m++;
-              if ((Math.abs(px[a] - prev[b]) + Math.abs(px[a + 1] - prev[b + 1]) + Math.abs(px[a + 2] - prev[b + 2])) / 3 > 64) big++;
-            }
-            window.__jumps.push(m ? big / m : 0);
-          }
-          prev = px; prevCam = cam;
-        };
-        zoom(stage.clientWidth / 2, stage.clientHeight / 2, 4);
-        return true;
-      })()`);
+      await page.evaluate(JUMP_HOOK);
+      await page.evaluate("zoom(stage.clientWidth / 2, stage.clientHeight / 2, 4); true");
       await waitFor(page, "!camera.animating() && rendered", "the zoom to finish");
       await sleep(600);  // color fade
       const jumps = JSON.parse(await page.evaluate("JSON.stringify(window.__jumps)"));
@@ -336,6 +341,28 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       assert.ok(jumps.length > 10, `only ${jumps.length} frames drawn`);
       const worst = Math.max(...jumps);
       assert.ok(worst < 0.12, `a frame changed ${(100 * worst).toFixed(1)}% of its pixels`);
+      assert.deepEqual(page.errors, []);
+    });
+
+    await t.test("a wheel zoom-out from a deep view keeps its colors: no frame jumps", { skip: !(await page.evaluate("gpuRenderer.available")) && "no WebGL2 here" }, async () => {
+      // The owner's view: drafts inherit the held image's iteration count only
+      // while it covers KEEP_COVER of their view. Once it covered less, the
+      // count dropped to the base one in one step: the filaments around the
+      // held image turned black and the rest went dark (about 0.2 of the
+      // pixels in one frame; master 0.18-0.23, with this fix 0.02 here). See gpu.js startJob, KEEP_UPPER.
+      await render(page, `${base}?color=escape&at=-1.77644033,-0.002499864,0.0000212,3`);
+      await page.evaluate(JUMP_HOOK);
+      for (let i = 0; i < 25; i++) {
+        await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 420, y: 240, deltaX: 0, deltaY: 60 });
+        await sleep(40);  // deliberate: a steady wheel
+      }
+      await waitFor(page, "!camera.animating() && rendered", "the zoom to finish", 60000);
+      await sleep(600);  // color fade
+      const jumps = JSON.parse(await page.evaluate("JSON.stringify(window.__jumps)"));
+      await load(page, `${base}?location=1&once`);  // drop the hook
+      assert.ok(jumps.length > 10, `only ${jumps.length} frames drawn`);
+      const worst = Math.max(...jumps);
+      assert.ok(worst < 0.10, `a frame changed ${(100 * worst).toFixed(1)}% of its pixels`);
       assert.deepEqual(page.errors, []);
     });
 

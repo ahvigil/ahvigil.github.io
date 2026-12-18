@@ -387,7 +387,7 @@ void main() { o = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0); }`;
     const w = canvas.width, h = canvas.height;
     if (T && T.w === w && T.h === h) return true;
     freeTargets();
-    front = lastFinal = null;
+    front = lastFinal = lastDraft = null;
     dropJob();
     const mk = (f) => tex2d(f, w, h, gl.NEAREST);
     const s0 = [mk(gl.RGBA32F), mk(gl.RGBA32F)], s1 = [mk(gl.RGBA32F), mk(gl.RGBA32F)];
@@ -670,7 +670,9 @@ void main() { o = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0); }`;
   const KEEP_CATCHUP = 0.15;
   let catchUp = 0;            // drafts left that blend by KEEP_CATCHUP
   const KEEP_COVER = 1 / 20;  // share of a final's view a previous image must cover to pass on its iterations
+  const KEEP_UPPER = 0.01;    // share of pixels escaping in the upper half of a draft's count that keeps the count
   let hold = null;            // a front, plus fadeStart once it's being let go
+  let lastDraft = null;       // the last draft job started (KEEP_UPPER)
   let lastFinal = null;       // the last completed final (as front was), for its iterations
   const keepOn = () => typeof anim === "undefined" || anim.keep !== false;
   // The image whose colors drafts take: the held one (until it has faded
@@ -765,6 +767,17 @@ void main() { o = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0); }`;
           floorImg = img;
         }
       }
+      // A draft after a draft: the previous draft's count, halved once fewer
+      // than KEEP_UPPER of its pixels escaped in the upper half of it. When
+      // the view outgrew the final above (KEEP_COVER), the count used to drop
+      // to limitFor in one step: on a zoom-out from a deep view, its bright
+      // filaments turned black and the rest went dark at once.
+      // Goes by the last draft started, not the last completed: at a high
+      // count drafts are slow, and the one drawn may be a final's.
+      const pd = lastDraft;
+      if (!final && pd && pd.limit > floor && coverShare({ center: pd.t.center, distance: pd.t.distance, w: pd.w, h: pd.h }, t) >= KEEP_COVER) {
+        floor = Math.max(limitFor(t), Math.round(!(pd.upper < KEEP_UPPER) ? pd.limit : pd.limit / 2));
+      }
     }
     // A final for a deeper view (zoom-in) starts from the image's last count
     // that still helped (img.useful) and probes one doubling past it as usual;
@@ -794,6 +807,7 @@ void main() { o = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0); }`;
       inherited,
       useful: inherited ? floorImg.useful : 0,  // see pollStats; inherited without a probe, pass on the source's
     };
+    if (!final) { job.upper = lastDraft ? lastDraft.upper : undefined; lastDraft = job; }  // upper: until this one's stats say
     if (fade && (hold || job.workCi === fade.ci)) fade = null;  // its texture is needed
     if (final && !restart) showAt = 0;  // the overlay eases in from nothing
     if (final) effIter = limit;
@@ -952,12 +966,13 @@ void main() { o = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0); }`;
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, buf);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     const trap = new Float64Array(n), smooth = new Float64Array(n);
-    let inside = 0, nt = 0, ns = 0;
+    let inside = 0, nt = 0, ns = 0, upper = 0;
     for (let i = 0; i < n; i++) {
       const tv = buf[4 * i], sv = buf[4 * i + 1];
       if (tv === 0) inside++; else trap[nt++] = buf[4 * i + 2] + 1 + buf[4 * i + 3];
-      if (sv) smooth[ns++] = sv;
+      if (sv) { smooth[ns++] = sv; if (sv > j.limit / 2) upper++; }
     }
+    j.upper = upper / n;  // see startJob: KEEP_UPPER
     const samples = { trap: trap.subarray(0, nt), smooth: smooth.subarray(0, ns), sorted: {} };
     j.samples = samples;
     j.range = colorRange(samples, j.maxColor);
@@ -1018,7 +1033,7 @@ void main() { o = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0); }`;
       front = imageOf(j);
     }
     if (j.samples) lastRange = j.range;
-    if (j.final) lastFinal = front;
+    if (j.final) { lastFinal = front; lastDraft = null; }
     j.stage = "complete";
     j.overlay = false;
     if (j.final) {
@@ -1032,7 +1047,7 @@ void main() { o = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0); }`;
   }
 
   const imageOf = (j) => ({ ci: j.workCi, w: j.w, h: j.h, center: j.t.center, distance: j.t.distance,
-                            geom: j.geom, final: j.final, limit: j.limit, useful: j.useful || j.limit, range: j.range });
+                            geom: j.geom, final: j.final, limit: j.limit, useful: j.useful || j.limit, upper: j.upper, range: j.range });
 
   // Lets go of the held image (see `hold`) once drafts show the view better.
   function checkHold(cam) {

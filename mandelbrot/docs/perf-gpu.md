@@ -233,3 +233,37 @@ was 50-72% slower.
 - Cap the inherited iteration count on zoom-out by the share of the view
   the source image covers, so long zoom-outs from deep minibrots come down
   to the base count.
+
+### Wheel zoom-out, wheel-in pops, edge feather (2026-12-17)
+
+Owner's view `color=escape&at=-1.77644033,-0.002499864,0.0000212,3`. Three
+changes on master dc8c36e. frame-jumps (maxJump / pops / black max / edge
+max), 2 runs each, old tools (not comparable with later numbers).
+
+| Scenario | master (owner) | branch (owner) | master (default) | branch (default) |
+|---|---|---|---|---|
+| wheelout | .179-.226 / 11-14 / .94 / .95-1.0 | .084 / 4-5 / .869 / .879 | .147 / 24-27 / .217 / .497 | .099 / 9 / .216 / .497 |
+| wheelin | .033-.103 / 3-10 | .013-.016 / 0 | .05-.066 / 5-6 | .063-.066 / 1-4 |
+| zoomin | .029 / 6 | .024 / 1 | .009 / 0 | .008 / 0 |
+| zoomout | .014 / 0 | .014 / 0 | .067 / 1 | .014-.023 / 0-1 |
+| drag | .004 / 0 | .004 / 0 | .02-.033 / 1-2 | .013-.017 / 0 |
+
+bench-zoom (DRAFTS=1, 2 rounds): settle times -3..+5%, drafts/s wheel 11.2
+vs 11.6, drag 10.9 vs 10.9: noise. The browser test's worst frame on the
+branch is about 0.02 (threshold 0.10; master 0.18-0.23).
+
+What helped: drafts keep the previous draft's count (`KEEP_UPPER`); easing
+the final's overlay in (`SHOW_MS`) with premultiplied textures (wheelin pops
+3-10 to 0); the held-image edge feather and cubic upsampling.
+
+The first version of the draft rule looked at `front`, the last completed
+image. At a high count drafts are slow, so `front` was often still the final
+and the cliff came back in about 1 run in 3 (maxJump .24, screen black at
+7e-5). It now goes by the last draft started (`lastDraft`, cleared when a
+final completes): 10 of 10 runs without the cliff.
+
+### Evaluated and not done (zoom continuity, 2026-12-17)
+
+- **1.4x more draft pixels each way on zoom-out** (`setTarget` overscan):
+  owner wheelout maxJump 0.226 vs 0.205 on master, edge 1.000 vs 0.953,
+  wheel drafts/s -17%. Worse on every count.
