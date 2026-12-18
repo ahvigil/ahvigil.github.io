@@ -74,7 +74,7 @@
  *
  * Tour:     stops play in random order, reshuffled each time round;
  *           space = pause, n / right arrow = next, left arrow = previous,
- *           r = reset to the start of the built-in tour
+ *           r = restart the built-in tour at a random stop
  * Anywhere: p = next palette (remembered), a = toggle auto color range,
  *           h = toggle high-resolution (perturbation) mode,
  *           o = coloring: auto -> orbit trap -> escape time
@@ -399,8 +399,9 @@ function saveState() {
     q.set("at", coords().split(" ").join(","));
     q.delete("location");
   } else if (locations === TOUR) {
-    // The tour isn't pinned in the URL: reloading starts at a random stop.
-    q.delete("location");
+    // A moving tour isn't pinned in the URL, so reloading starts at a random
+    // stop; with ?once the stop on screen is fixed, so keep it shareable.
+    if (once) q.set("location", String(current)); else q.delete("location");
     q.delete("at");
   }
   if (hiRes) q.set("hd", "1"); else q.delete("hd");
@@ -409,7 +410,8 @@ function saveState() {
   if (q.has("map")) q.set("map", colorMap);
   if (!once) q.delete("once");
   if (q.has("palette")) q.set("palette", palette);
-  const text = q.toString().replace(/%2C/g, ",");
+  // Commas kept readable; flags like ?once written bare, not "once=".
+  const text = q.toString().replace(/%2C/g, ",").replace(/=(?=&|$)/g, "");
   try {
     history.replaceState(null, "", text ? `?${text}` : window.location.pathname);
   } catch (err) { /* some file:// setups refuse */ }

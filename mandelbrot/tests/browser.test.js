@@ -232,6 +232,17 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       assert.equal(await page.evaluate("locations === TOUR"), false, "a valid ?at= still shows that view");
     });
 
+    await t.test("?location=N&once stays in the URL; a moving tour's stop doesn't", async () => {
+      await page.send("Page.navigate", { url: `${base}?location=3&once` });
+      await sleep(800);
+      assert.equal(await page.evaluate("current"), 3);
+      assert.equal(await page.evaluate("location.search"), "?location=3&once");
+      await page.send("Page.navigate", { url: `${base}?location=3` });
+      await sleep(800);
+      assert.equal(await page.evaluate("current"), 3);
+      assert.equal(await page.evaluate("new URLSearchParams(location.search).has('location')"), false);
+    });
+
     await t.test("tour order: each round visits every stop once, neighbors apart", async () => {
       const bad = await page.evaluate(`(() => {
         const problems = [];
