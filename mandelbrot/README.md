@@ -111,6 +111,11 @@ Press `s` or the ⚙ button. Changes apply right away.
 - **Tour dive**: animate between stops. Turn it off to cut straight to each
   stop.
 - **Hold at stop**: how long to stay at each stop, from 0 to 60 seconds.
+- **Keep sharp pixels while zooming** (GPU renderer, on by default): while
+  you zoom, pan or dive, keep the finished image on screen, stretched or
+  shrunk to fit, until the new one is at least as detailed. It may look a
+  little blurry for a moment, but detail doesn't flicker away. Turn it off
+  to see quick rough previews instead.
 
 The browser remembers the renderer, palette, escape-time mapping and the
 animation settings between visits.
@@ -129,6 +134,7 @@ aren't valid are ignored.
 | `hold=SECONDS` | Time at each stop (default 5) |
 | `speed=slow\|relaxed\|brisk\|fast` | Camera speed |
 | `dive=0` | Cut between stops instead of diving |
+| `keep=0\|1` | Keep sharp pixels while zooming (default 1) |
 | `palette=NAME` | ultra, fire, ice, neon, mono, sunset, forest, copper, aurora, spectrum, terminal |
 | `color=auto\|trap\|escape` | Coloring |
 | `map=equal\|blend\|bands\|cycles` | Escape-time mapping |
