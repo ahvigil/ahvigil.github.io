@@ -256,15 +256,40 @@ void main() {
   const FS_DRAW = `${HEAD}
 uniform sampler2D uTex;
 uniform vec2 uImg, uTexSize, uCanvas, uCenter, uSize;
-uniform float uAlpha;
+uniform float uAlpha, uFeather, uCubic;
 out vec4 o;
+vec4 tap(vec2 p) { return texture(uTex, clamp(p, vec2(0.5), uImg - 0.5) / uTexSize); }
 void main() {
   vec2 sp = vec2(gl_FragCoord.x, uCanvas.y - gl_FragCoord.y);
   vec2 uv = (sp - uCenter) / uSize + 0.5;
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0) discard;
   // Color textures are premultiplied (unfinished pixels are 0,0,0,0), so the
   // linear filter doesn't darken colors next to them (draw: ONE, 1 - alpha).
-  o = texture(uTex, clamp(uv * uImg, vec2(0.5), uImg - 0.5) / uTexSize) * uAlpha;
+  vec2 p = clamp(uv * uImg, vec2(0.5), uImg - 0.5);
+  o = texture(uTex, p / uTexSize);
+  // Magnified drafts: cubic B-spline (4 bilinear taps) instead of bilinear,
+  // so big draft pixels read as a soft blur rather than blocks.
+  if (uCubic > 0.0) {
+    vec2 t = p - 0.5, i = floor(t), f = t - i, f2 = f * f, f3 = f2 * f;
+    vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+    vec2 w3 = f3 / 6.0, g0 = w0 + w1, g1 = 1.0 - g0;
+    vec2 h0 = i - 0.5 + w1 / g0, h1 = i + 1.5 + w3 / g1;
+    vec4 c = g0.y * (g0.x * tap(vec2(h0.x, h0.y)) + g1.x * tap(vec2(h1.x, h0.y))) +
+             g1.y * (g0.x * tap(vec2(h0.x, h1.y)) + g1.x * tap(vec2(h1.x, h1.y)));
+    o = mix(o, c, uCubic);
+  }
+  // Feathered edge: the held image blends into the drafts around it instead
+  // of ending in a hard rectangle. Each side's ramp (screen pixels, up to
+  // uFeather) is no wider than the gap between that side and the canvas
+  // edge, so it grows in from nothing as the side comes on screen.
+  float a = uAlpha;
+  if (uFeather > 0.0) {
+    vec2 lo = uCenter - uSize * 0.5, hi = uCenter + uSize * 0.5;
+    vec4 w = min(vec4(uFeather), max(vec4(lo, uCanvas - hi), 0.0));
+    vec4 d = vec4(sp - lo, hi - sp);
+    for (int i = 0; i < 4; i++) if (w[i] > 0.0) a *= smoothstep(0.0, w[i], d[i]);
+  }
+  o *= a;  // premultiplied
 }`;
   // Copies texels 1:1 (the final's progress overlay into T.show, see stepShow).
   const FS_COPY = `${HEAD}
@@ -640,6 +665,7 @@ void main() { o = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0); }`;
   // iteration count (see startJob: minLimit). After it's let go, drafts move
   // the colors to their own in smaller steps (KEEP_CATCHUP for a few drafts).
   const KEEP_BLUR = 2;
+  const HOLD_FEATHER = 0.06;      // its edge fades over this share of its size
   const KEEP_MIN_WIDTH = 1 / 5;   // a click zoom-out (4x) ends above this
   const KEEP_CATCHUP = 0.15;
   let catchUp = 0;            // drafts left that blend by KEEP_CATCHUP
@@ -1102,7 +1128,9 @@ void main() { o = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0); }`;
 
   // --- drawing --------------------------------------------------------------------------
 
-  function drawImage(ci, meta, cam, alpha = 1) {
+  // feather: share of the image's size its edge fades over (the held image).
+  // Drafts (not meta.final) drawn magnified use cubic sampling.
+  function drawImage(ci, meta, cam, alpha = 1, feather = 0) {
     const cw = canvas.width, ch = canvas.height;
     const camStep = cam.distance / 3 / cw;
     const dw = cw * (meta.distance / cam.distance);
@@ -1119,6 +1147,9 @@ void main() { o = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0); }`;
     u2f(P, "uCenter", cw / 2 + dx, ch / 2 + dy);
     u2f(P, "uSize", dw, dh);
     u1f(P, "uAlpha", alpha);
+    u1f(P, "uFeather", feather * Math.min(dw, dh));
+    const mag = dw / meta.w;  // screen pixels per image pixel
+    u1f(P, "uCubic", meta.final ? 0 : Math.min(1, Math.max(0, mag - 1)));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -1139,7 +1170,7 @@ void main() { o = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0); }`;
     // about to hold) and under fading old colors (already colored the new
     // way, it would flicker through them); a final goes over everything.
     const overlay = job && job.overlay && job.stage !== "complete";
-    const drawJob = () => drawImage(job.workCi, { w: job.w, h: job.h, center: job.t.center, distance: job.t.distance }, cam);
+    const drawJob = () => drawImage(job.workCi, { w: job.w, h: job.h, center: job.t.center, distance: job.t.distance, final: job.final }, cam);
     if (overlay && !job.final && !hold && rangeKeeper() === front) {
       drawJob();
       if (front) drawImage(front.ci, front, cam);
@@ -1151,11 +1182,11 @@ void main() { o = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0); }`;
     }
     if (hold) {
       const u = hold.fadeStart ? Math.min(1, (performance.now() - hold.fadeStart) / FADE_MS) : 0;
-      drawImage(hold.ci, hold, cam, 1 - u * u * (3 - 2 * u));
+      drawImage(hold.ci, hold, cam, 1 - u * u * (3 - 2 * u), HOLD_FEATHER);
     }
     if (overlay && job.final) {
       stepShow(job);
-      drawImage(SHOW, { w: job.w, h: job.h, center: job.t.center, distance: job.t.distance }, cam);
+      drawImage(SHOW, { w: job.w, h: job.h, center: job.t.center, distance: job.t.distance, final: true }, cam);
     }
     gl.disable(gl.BLEND);
   }
