@@ -62,6 +62,7 @@ Keys that work anytime:
 
 | Key | Action |
 |---|---|
+| `0` or Home | Fly back out to the whole set and explore from there |
 | `c` or ⤴ | Share a link to this view (copies it on a computer, opens the share sheet on a phone) |
 | `Shift-C` | Copy the view as `X Y DISTANCE MAX_COLOR` (for `mb.py --at`) |
 | `p` | Next palette |

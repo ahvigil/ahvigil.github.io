@@ -469,7 +469,7 @@ function updateHud(extra = "", ms) {
     const keys = touch()
       ? "tap: zoom in  drag: pan  pinch: zoom  ▶: back to the tour"
       : "click: in  shift-click: out  wheel: zoom  drag: pan  p: palette  a: auto color  i: hide\n" +
-        "[ ]: color range  - +: iterations  h: hi-res  o: coloring  c: link  s: settings  r: reset";
+        "[ ]: color range  - +: iterations  h: hi-res  o: coloring  c: link  s: settings  0: whole set  r: reset";
     showHud(`${coords()}   iterations ${renderer.status().effectiveIterations}   ${colorInfo()}${extra}\n` +
             `tour paused: ${touch() ? "▶" : "space or esc"} to resume\n${keys}`, true, ms, important);
   } else {
@@ -580,6 +580,16 @@ function go(delta) {
   updateHud();
 }
 
+// 0 / Home: flies back out to the whole set (LOCATIONS[0]) and explores
+// there, with the tour paused like any other explore.
+function home() {
+  const [x, y, distance, maxColor] = LOCATIONS[0];
+  mode = "explore";
+  center = TOUR_CENTERS[0];
+  show([x, y, distance, maxColor], anim.dive && renderer.name === "gpu" ? "dive" : "zoom");
+  updateHud();
+}
+
 // Click zoom: (x, y) in CSS pixels on the stage. The clicked point (relative
 // to what's on screen now) becomes the new center.
 function zoom(x, y, factor) {
@@ -663,6 +673,7 @@ document.addEventListener("keydown", (e) => {
       break;
     case "s": settings.open(); break;
     case "r": resetTour(); break;
+    case "0": case "Home": home(); break;
     case "i": setHudMin(hudOff ? false : !hudMin); break;
   }
 });

@@ -391,6 +391,21 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       await page.evaluate(`store("mb-hud", ""); true`);
     });
 
+    await t.test("0 and Home fly back to the whole set and explore there", async () => {
+      for (const key of ["0", "Home"]) {
+        await render(page, `${base}?location=2&once`);
+        await page.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)} })); true`);
+        await waitFor(page, "!camera.animating() && rendered", "the flight home to finish", 60000);
+        const got = JSON.parse(await page.evaluate(
+          "JSON.stringify({ mode, view, cx: bigToDouble(camera.cam.center.x), d: camera.cam.distance })"));
+        assert.equal(got.mode, "explore", key);
+        assert.deepEqual(got.view, [-0.5, 0, 6.75, 256], key);
+        assert.equal(got.cx, -0.5, key);
+        assert.equal(got.d, 6.75, key);
+      }
+      assert.deepEqual(page.errors, []);
+    });
+
     await t.test("tour order: each round visits every stop once, neighbors apart", async () => {
       const bad = await page.evaluate(`(() => {
         const problems = [];
