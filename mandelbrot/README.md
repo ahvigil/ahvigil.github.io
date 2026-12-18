@@ -29,8 +29,8 @@ when you move the mouse or press a key.
 | `r` | Restart the built-in tour from the whole set |
 | `s` | Open settings |
 
-The button bar at the bottom left (‹ ▶ › ⚙) does the same as ←, Space, →
-and `s`. It shows when you move the mouse; on touch screens it is always
+The button bar at the bottom left (‹ ▶ › ⤴ ⚙) does the same as ←, Space, →,
+`c` and `s`. It shows when you move the mouse; on touch screens it is always
 visible.
 
 ## Exploring
@@ -52,12 +52,13 @@ Keys that work while exploring:
 |---|---|
 | `-` / `+` | Halve / double the iterations (more iterations show more detail near the set, but render more slowly) |
 | `[` / `]` | Narrow / widen the color range (switches off the auto color range) |
-| `c` | Copy the view as `X Y DISTANCE MAX_COLOR` |
 
 Keys that work anytime:
 
 | Key | Action |
 |---|---|
+| `c` or ⤴ | Share a link to this view (copies it on a computer, opens the share sheet on a phone) |
+| `Shift-C` | Copy the view as `X Y DISTANCE MAX_COLOR` (for `mb.py --at`) |
 | `p` | Next palette |
 | `a` | Auto color range on or off |
 | `o` | Coloring: auto → orbit trap → escape time |
@@ -66,10 +67,13 @@ Keys that work anytime:
 While exploring, the HUD shows the coordinates, the iteration count and the
 coloring in use. Iterations rise on their own as you zoom deeper.
 
-**Saving and sharing a view.** While exploring, the address bar holds the
-current view (`?at=…`): reloading picks up where you were, and copying the
-URL shares that exact view. The tour starts at a random stop, and so does
-each reload; add `?location=N` to start at a particular one.
+**Saving and sharing a view.** The ⤴ button (or `c`) makes a link to what's
+on screen: the exact view while exploring, or the current stop on the tour
+(the tour carries on from there), with your palette and coloring if they
+aren't the defaults. While exploring, the address bar also holds the
+current view (`?at=…`), so reloading picks up where you were. The tour
+starts at a random stop, and so does each reload; add `?location=N` to
+start at a particular one.
 
 **How deep you can go.** The GPU renderer, and the CPU renderer in hi-res,
 reach far deeper than the tour does. The CPU renderer in lo-res stops at

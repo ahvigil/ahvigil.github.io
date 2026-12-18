@@ -262,6 +262,28 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       assert.equal(r.d, r.max);
     });
 
+    await t.test("share links carry the view and any non-default look", async () => {
+      await page.send("Page.navigate", { url: `${base}?location=3&once` });
+      await sleep(800);
+      let u = new URL(await page.evaluate("shareUrl()"));
+      assert.equal(u.pathname, "/mandelbrot/");
+      assert.deepEqual([...u.searchParams.keys()], ["location"], "defaults stay out");
+      assert.equal(u.searchParams.get("location"), "3");
+      await page.evaluate(`setPalette("fire"); setColorMap("bands"); setAutoRange(false);
+        zoom(stage.clientWidth / 2, stage.clientHeight / 2, 0.25); true`);
+      u = new URL(await page.evaluate("shareUrl()"));
+      assert.equal(u.searchParams.get("at"), await page.evaluate("coords().split(' ').join(',')"));
+      assert.equal(u.searchParams.has("location"), false);
+      assert.deepEqual([u.searchParams.get("palette"), u.searchParams.get("map"), u.searchParams.get("auto")], ["fire", "bands", "0"]);
+      // Opening the link shows the same view and look.
+      await page.send("Page.navigate", { url: u.href.replace(/^http:\/\/[^/]+/, base.replace(/\/mandelbrot\/$/, "")) });
+      await sleep(800);
+      assert.deepEqual(JSON.parse(await page.evaluate("JSON.stringify({ at: coords().split(' ').join(','), palette, colorMap, autoRange })")),
+        { at: u.searchParams.get("at"), palette: "fire", colorMap: "bands", autoRange: false });
+      // Leave the stored preferences as the other tests expect them.
+      await page.evaluate(`setPalette("ultra"); setColorMap("equal"); setAutoRange(true); true`);
+    });
+
     await t.test("tour order: each round visits every stop once, neighbors apart", async () => {
       const bad = await page.evaluate(`(() => {
         const problems = [];

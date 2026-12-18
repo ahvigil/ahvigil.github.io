@@ -136,10 +136,11 @@ const settings = (() => {
     const prevBtn = button("‹", "Previous stop", "Previous stop (←)");
     playBtn = button("❚❚", "Pause the tour", "Pause the tour (space)");
     const nextBtn = button("›", "Next stop", "Next stop (→)");
+    const shareBtn = button("⤴", "Share this view", "Share this view (c)");
     gear = button("⚙", "Settings", "Settings (s)");
     gear.id = "mb-gear";
     gear.setAttribute("aria-haspopup", "dialog");
-    bar = el("div", { id: "mb-bar" }, prevBtn, playBtn, nextBtn, gear);
+    bar = el("div", { id: "mb-bar" }, prevBtn, playBtn, nextBtn, shareBtn, gear);
     bar.setAttribute("role", "toolbar");
     bar.setAttribute("aria-label", "Tour");
 
@@ -192,6 +193,7 @@ const settings = (() => {
     onClick(prevBtn, () => go(-1));
     onClick(playBtn, togglePause);
     onClick(nextBtn, () => go(1));
+    onClick(shareBtn, share);
     onClick(gear, open);
     update();
 

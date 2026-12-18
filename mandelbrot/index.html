@@ -34,8 +34,9 @@
     border-radius: 3px;
     font: 12px ui-monospace, Menlo, Consolas, monospace;
     white-space: pre-wrap;
-    /* Leaves room for the button bar at the bottom left (4 buttons). */
-    max-width: calc(100vw - 230px);
+    /* Leaves room for the button bar at the bottom left (5 buttons: 228px
+       wide with the margin on touch screens). */
+    max-width: calc(100vw - 260px);
     box-sizing: border-box;
     opacity: 0;
     transition: opacity 0.6s;
@@ -77,11 +78,12 @@
  *           r = restart the built-in tour at a random stop
  * Anywhere: p = next palette (remembered), a = toggle auto color range,
  *           h = toggle high-resolution (perturbation) mode,
- *           o = coloring: auto -> orbit trap -> escape time
+ *           o = coloring: auto -> orbit trap -> escape time,
+ *           c = share a link to this view (shareUrl; the share button too),
+ *           shift-c = copy "X Y DISTANCE MAX_COLOR" (for mb.py --at)
  * Explore:  click = zoom in 4x at that point, shift-click = zoom out
  *           [ ] = adjust max_color (switches to a fixed range),
- *           - + = halve/double iterations,
- *           c = copy "X Y DISTANCE MAX_COLOR" (for mb.py --at), esc = back
+ *           - + = halve/double iterations, esc = back
  *
  * Iterations rise automatically with zoom depth; ?iterations sets the floor.
  * Colors come from mb.py's orbit trap; when that goes flat at deep zooms,
@@ -331,6 +333,41 @@ function currentMaxColor() {
   return Math.round(autoRange && range && !range.smooth ? range.hi + 1 : view[3]);
 }
 
+// A link to what's on screen: the view (?at= while exploring or on a ?at=
+// view, ?location=N on the tour) plus the look whenever it differs from the
+// defaults, so the recipient sees the same image. Per-device settings
+// (renderer, speed) stay out.
+function shareUrl() {
+  const q = new URLSearchParams();
+  if (mode === "explore" || locations !== TOUR) q.set("at", coords().split(" ").join(","));
+  else q.set("location", String(current));
+  if (palette !== "ultra") q.set("palette", palette);
+  if (colorMap !== "equal") q.set("map", colorMap);
+  if (colorMode !== "auto") q.set("color", colorMode);
+  if (!autoRange) q.set("auto", "0");
+  if (hiRes) q.set("hd", "1");
+  return `${window.location.origin}${window.location.pathname}?${q.toString().replace(/%2C/g, ",")}`;
+}
+
+// Copies text, or shows it in the HUD to copy by hand where the clipboard
+// can't be used (file://, refused permission).
+function copyText(text, done) {
+  const fallback = () => updateHud(`\n${text}`, 15000);
+  if (!navigator.clipboard || !window.isSecureContext) { fallback(); return; }
+  navigator.clipboard.writeText(text).then(() => updateHud(`   ${done}`), fallback);
+}
+
+// The share button and c: the system share sheet on touch devices, else
+// the clipboard.
+function share() {
+  const url = shareUrl();
+  if (touch() && navigator.share) {
+    navigator.share({ url }).catch((err) => { if (err.name !== "AbortError") copyText(url, "link copied"); });
+  } else {
+    copyText(url, "link copied");
+  }
+}
+
 function coords() {
   const distance = view[2];
   return `${fmt(center.x, distance)} ${fmt(center.y, distance)} ${parseFloat(distance.toPrecision(4))} ${currentMaxColor()}`;
@@ -364,13 +401,13 @@ function updateHud(extra = "", ms) {
     const keys = touch()
       ? "tap: zoom in  drag: pan  pinch: zoom  ▶: back to the tour"
       : "click: in  shift-click: out  wheel: zoom  drag: pan  p: palette  a: auto color\n" +
-        "[ ]: color range  - +: iterations  h: hi-res  o: coloring  c: copy  s: settings  r: reset";
+        "[ ]: color range  - +: iterations  h: hi-res  o: coloring  c: link  s: settings  r: reset";
     showHud(`${coords()}   iterations ${renderer.status().effectiveIterations}   ${colorInfo()}${extra}\n` +
             `tour paused: ${touch() ? "▶" : "space or esc"} to resume\n${keys}`, true);
   } else {
     const moving = camera.animating();
     const state = paused ? "  (paused)" : "";
-    const keys = touch() ? "" : "\nspace: pause  ← →: previous/next  click: explore  s: settings";
+    const keys = touch() ? "" : "\nspace: pause  ← →: previous/next  click: explore  c: link  s: settings";
     showHud(`${pos + 1}/${n}  ${moving ? "→ " : ""}${names[current]}\n${zoomText()}${state}${extra}${keys}`,
             paused || moving, ms);
   }
@@ -553,11 +590,8 @@ document.addEventListener("keydown", (e) => {
       setIterationScale(iterationScale * (e.key === "-" ? 0.5 : 2));
       break;
     case "c":
-      if (mode !== "explore") break;
-      if (navigator.clipboard) {
-        navigator.clipboard.writeText(coords()).then(
-          () => updateHud("   copied"), () => updateHud("   copy failed"));
-      }
+      if (e.shiftKey) copyText(coords(), "coordinates copied");  // X Y DISTANCE MAX_COLOR
+      else share();
       break;
     case "s": settings.open(); break;
     case "r": resetTour(); break;
