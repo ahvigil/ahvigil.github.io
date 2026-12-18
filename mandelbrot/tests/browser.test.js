@@ -243,6 +243,16 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       assert.equal(await page.evaluate("new URLSearchParams(location.search).has('location')"), false);
     });
 
+    await t.test("leaving explore resumes a paused tour", async () => {
+      await render(page, `${base}?location=1`);
+      await page.evaluate("togglePause(); true");
+      assert.equal(await page.evaluate("paused"), true);
+      await page.evaluate("zoom(stage.clientWidth / 2, stage.clientHeight / 2, 0.25); true");
+      assert.equal(await page.evaluate("mode"), "explore");
+      await page.evaluate("togglePause(); true");  // space / ▶ while exploring
+      assert.deepEqual(JSON.parse(await page.evaluate("JSON.stringify({ mode, paused })")), { mode: "tour", paused: false });
+    });
+
     await t.test("tour order: each round visits every stop once, neighbors apart", async () => {
       const bad = await page.evaluate(`(() => {
         const problems = [];
