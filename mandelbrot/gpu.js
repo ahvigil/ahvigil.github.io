@@ -331,7 +331,8 @@ void main() {
     return ok ? f : null;
   }
 
-  // Per-size render targets: two ping-pong state sets, two color images.
+  // Per-size render targets: two ping-pong state sets, three color images
+  // (the image on screen, the held one (see `hold`) and the one in progress).
   let T = null;
   let cur = 0;  // index of the state set holding the current values
 
@@ -348,20 +349,21 @@ void main() {
     job = null;
     queuedDraft = null;
     fade = null;
+    hold = null;
   }
 
   function ensureTargets() {
     const w = canvas.width, h = canvas.height;
     if (T && T.w === w && T.h === h) return true;
     freeTargets();
-    front = null;
+    front = lastFinal = null;
     dropJob();
     const mk = (f) => tex2d(f, w, h, gl.NEAREST);
     const s0 = [mk(gl.RGBA32F), mk(gl.RGBA32F)], s1 = [mk(gl.RGBA32F), mk(gl.RGBA32F)];
     const s2 = [mk(gl.RGBA32F), mk(gl.RGBA32F)];
-    const color = [tex2d(gl.RGBA8, w, h, gl.LINEAR), tex2d(gl.RGBA8, w, h, gl.LINEAR)];
+    const color = [0, 1, 2].map(() => tex2d(gl.RGBA8, w, h, gl.LINEAR));
     const sf = [fbo([s0[0], s1[0], s2[0]]), fbo([s0[1], s1[1], s2[1]])];
-    const cf = [fbo([color[0]]), fbo([color[1]])];
+    const cf = color.map((c) => fbo([c]));
     T = { w, h, s0, s1, s2, color, sf, cf };
     if (sf.includes(null) || cf.includes(null)) return fail("couldn't create render targets");
     cur = 0;
@@ -614,8 +616,32 @@ void main() {
   let queuedDraft = null;    // draft waiting for the current job to finish
   let lastDraftGeom = null;
   let job = null;
-  let front = null;          // { ci, w, h, center, distance, geom }: last completed image
+  // Last completed image: { ci, w, h, center, distance, geom, final, limit, range }.
+  let front = null;
   let lastRange = null;       // range of the colors on screen
+  // Held image (anim.keep, settings: "Keep sharp pixels while zooming"). Drafts
+  // render at the base iteration count and often at reduced resolution, so
+  // the first draft after a settled view used to replace its sharper, more
+  // iterated pixels (filaments turned black, colors jumped). Instead the last
+  // final stays on screen, reprojected and drawn over the drafts, which only
+  // fill in what it doesn't cover; drafts take its color range meanwhile, so
+  // the two match. It is let go (faded out over FADE_MS) once it has
+  // stretched to KEEP_BLUR times a draft's pixel size, has shrunk below
+  // KEEP_MIN_WIDTH of the screen width, or has left the screen; and replaced
+  // when the next final completes, which first reaches the held image's
+  // iteration count (see startJob: minLimit). After it's let go, drafts move
+  // the colors to their own in smaller steps (KEEP_CATCHUP for a few drafts).
+  const KEEP_BLUR = 2;
+  const KEEP_MIN_WIDTH = 1 / 5;   // a click zoom-out (4x) ends above this
+  const KEEP_CATCHUP = 0.15;
+  let catchUp = 0;            // drafts left that blend by KEEP_CATCHUP
+  const KEEP_COVER = 1 / 20;  // share of a final's view a previous image must cover to pass on its iterations
+  let hold = null;            // a front, plus fadeStart once it's being let go
+  let lastFinal = null;       // the last completed final (as front was), for its iterations
+  const keepOn = () => typeof anim === "undefined" || anim.keep !== false;
+  // The image whose colors drafts take: the held one (until it has faded
+  // out), or the final about to be held when the first draft completes.
+  const rangeKeeper = () => (!keepOn() ? null : hold || (front && front.final ? front : null));
   // Color crossfade: when a settled view (or a settings change) brings a new
   // color range, the old coloring of the same pixels stays in the other color
   // texture and fades out over FADE_MS, instead of the colors jumping.
@@ -624,10 +650,16 @@ void main() {
   const reducedMotion = typeof matchMedia === "function" &&
     matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  // Colors complete job j with `range` into the other color texture and fades
+  // A color texture not in use by any of `used`.
+  function freeCi(...used) {
+    for (let i = 0; i < T.color.length; i++) if (!used.includes(i)) return i;
+    return 0;
+  }
+
+  // Colors complete job j with `range` into a free color texture and fades
   // from front's current colors (front must show j's pixels) to it.
   function recolorFaded(j, range) {
-    const oldCi = front.ci, newCi = 1 - oldCi;
+    const oldCi = front.ci, newCi = freeCi(oldCi, hold && hold.ci);
     colorize(j, true, newCi, range);
     front = { ...front, ci: newCi };
     j.workCi = newCi;
@@ -657,21 +689,47 @@ void main() {
     const scale = final ? 1 : draftScale;
     const w = Math.max(1, Math.round(cw * scale)), h = Math.max(1, Math.round(ch * scale));
     const fullStep = t.distance / 3 / cw;
-    const limit = limitFor(t);
+    // Iterations don't drop below those of the last final while it still
+    // covers a good part of the view (a held image, a click zoom's previous
+    // view, a wheel zoom's start): otherwise filaments it showed turn black,
+    // in drafts at once and in a final when it completes (see pollStats).
+    let floor = 0;
+    if (keepOn()) {
+      for (const img of [front, hold, lastFinal]) {
+        if (img && img.final && img.limit > floor && coverShare(img, t) >= KEEP_COVER) floor = Math.min(MAX_ITERS, img.limit);
+      }
+    }
+    const limit = final ? limitFor(t) : Math.max(limitFor(t), floor);
+    // A final restarted on the same view (onRef: a centered reference came)
+    // keeps showing the old attempt's progress until it has caught up.
+    const prev = job;
+    const restart = final && !!prev && prev.final && prev.geom === geomOf(t) && prev.overlay && prev.stage !== "complete";
     if (job && job.fence) gl.deleteSync(job.fence);  // abandoned mid-stats
     job = {
       final, t, geom: geomOf(t), sig: sigOf(t), maxColor: t.maxColor, w, h,
       rstep: fullStep * cw / w, fullStep,
       variant: fullStep > F32_MIN_STEP ? "f32" : "fe",
       limit, iterDone: 0, stage: "waitref", ref: null, centered: false, off: null,
-      samples: null, range: null, prevInside: null, age: 0, frames: 0, overlay: false,
-      workCi: front ? 1 - front.ci : 0, doneOk: false, fence: null, rate: 0,
+      samples: null, range: null, prevInside: null, age: 0, frames: 0, overlay: restart,
+      workCi: restart ? prev.workCi : freeCi(front && front.ci, hold && hold.ci), doneOk: false, fence: null, rate: 0,
+      minLimit: Math.max(limit, floor, restart ? prev.minLimit : 0),
+      showFrom: restart ? prev.iterDone : 0,   // iterations before the overlay is redrawn
     };
     fade = null;  // job.workCi is the texture the fade was drawing from
     if (final) effIter = limit;
     tryBegin(job);
     ensureRef(job);
     gcRefs();
+  }
+
+  // Share of view t's area that image img covers.
+  function coverShare(img, t) {
+    const W = spanOf(t), H = W * canvas.height / canvas.width;
+    const w = img.distance / 3, h = w * img.h / img.w;
+    const dx = bigToDouble(bigSub(img.center.x, t.center.x)), dy = bigToDouble(bigSub(img.center.y, t.center.y));
+    const ox = Math.min(dx + w / 2, W / 2) - Math.max(dx - w / 2, -W / 2);
+    const oy = Math.min(dy + h / 2, H / 2) - Math.max(dy - h / 2, -H / 2);
+    return ox > 0 && oy > 0 ? (ox * oy) / (W * H) : 0;
   }
 
   function tryBegin(j) {
@@ -823,19 +881,30 @@ void main() {
     const samples = { trap: trap.subarray(0, nt), smooth: smooth.subarray(0, ns), sorted: {} };
     j.samples = samples;
     j.range = colorRange(samples, j.maxColor);
-    // Drafts move the colors part of the way toward what's on screen now.
-    if (!j.final) j.range = blendRange(lastRange, j.range, DRAFT_BLEND);
+    // Drafts move the colors part of the way toward what's on screen now, or
+    // take the held image's colors exactly, so the two match.
+    if (!j.final) {
+      const keeper = rangeKeeper();
+      if (keeper && keeper.range) j.range = keeper.range;
+      else {
+        j.range = blendRange(lastRange, j.range, catchUp > 0 ? KEEP_CATCHUP : DRAFT_BLEND);
+        if (catchUp > 0) catchUp--;
+      }
+    }
     const f = inside / n;
     if (j.final) {
       // Grow by resuming: probe one doubling, then keep doubling while the last
       // one still dropped the inside fraction by at least 0.005 (cpu.js).
-      const grow = j.limit < MAX_ITERS && f > 0.002 && (j.prevInside === null || j.prevInside - f >= 0.005);
+      // Below minLimit (startJob), keep doubling while anything is inside.
+      const grow = j.limit < MAX_ITERS && (j.limit < j.minLimit ? f > 0
+        : f > 0.002 && (j.prevInside === null || j.prevInside - f >= 0.005));
       if (grow) {
         j.prevInside = f;
         j.limit = Math.min(MAX_ITERS, j.limit * 2);
         effIter = j.limit;
         j.stage = "iter";
-        j.overlay = true;
+        // Show the progress so far (the texture may hold nothing of this job yet).
+        if (j.iterDone >= j.showFrom) j.overlay = colorize(j, false, j.workCi, lastRange || j.range);
         ensureRef(j);
         return;
       }
@@ -846,16 +915,20 @@ void main() {
   function finish(j) {
     if (!j.range) j.range = lastRange;
     const before = lastRange;
+    // A final replaces everything; a draft goes under the final it follows.
+    if (j.final || !keepOn()) { hold = null; catchUp = 0; }
+    else if (!hold && front && front.final) hold = front;
     if (j.final && before && j.range !== before && !reducedMotion) {
       // Color the new image the old way first, then fade to its own range.
       colorize(j, true, j.workCi, before);
-      front = { ci: j.workCi, w: j.w, h: j.h, center: j.t.center, distance: j.t.distance, geom: j.geom };
+      front = imageOf(j);
       recolorFaded(j, j.range);
     } else {
       colorize(j, true, j.workCi);
-      front = { ci: j.workCi, w: j.w, h: j.h, center: j.t.center, distance: j.t.distance, geom: j.geom };
+      front = imageOf(j);
     }
     if (j.samples) lastRange = j.range;
+    if (j.final) lastFinal = front;
     j.stage = "complete";
     j.overlay = false;
     if (j.final) {
@@ -866,6 +939,32 @@ void main() {
       else if (j.frames <= 2) draftScale = Math.min(1, draftScale * 1.25);
     }
     dirty = true;
+  }
+
+  const imageOf = (j) => ({ ci: j.workCi, w: j.w, h: j.h, center: j.t.center, distance: j.t.distance,
+                            geom: j.geom, final: j.final, limit: j.limit, range: j.range });
+
+  // Lets go of the held image (see `hold`) once drafts show the view better.
+  function checkHold(cam) {
+    if (!hold) return;
+    const now = performance.now();
+    if (hold.fadeStart) {
+      if (now - hold.fadeStart >= FADE_MS) { hold = null; catchUp = 8; dirty = true; }
+      return;
+    }
+    if (!keepOn()) { hold = null; dirty = true; return; }
+    const cw = canvas.width, ch = canvas.height;
+    const camStep = cam.distance / 3 / cw;
+    const hw = cw * hold.distance / cam.distance, hh = hw * hold.h / hold.w;  // on screen, pixels
+    const dx = bigToDouble(bigSub(hold.center.x, cam.center.x)) / camStep;
+    const dy = bigToDouble(bigSub(hold.center.y, cam.center.y)) / camStep;
+    if (Math.abs(dx) >= (cw + hw) / 2 || Math.abs(dy) >= (ch + hh) / 2) { hold = null; catchUp = 8; dirty = true; return; }
+    const holdPx = hw / hold.w;
+    const frontPx = front ? (cw * front.distance / cam.distance) / front.w : Infinity;
+    if (holdPx > KEEP_BLUR * frontPx || hw < KEEP_MIN_WIDTH * cw) {
+      if (reducedMotion) { hold = null; catchUp = 8; } else hold.fadeStart = now;
+      dirty = true;
+    }
   }
 
   // --- per-frame work -----------------------------------------------------------------
@@ -926,9 +1025,9 @@ void main() {
       if (j.iterDone >= j.limit) {
         // A growing final shows its progress: color its last passes once here,
         // not on every frame spent waiting for the readback.
-        if (j.range && j.overlay) colorize(j, false, j.workCi, lastRange || j.range);
+        if (j.range && j.overlay && j.iterDone >= j.showFrom) colorize(j, false, j.workCi, lastRange || j.range);
         issueReduce(j);
-      } else if (j.range || lastRange) {
+      } else if ((j.range || lastRange) && j.iterDone >= j.showFrom) {
         j.overlay = colorize(j, false, j.workCi, lastRange || j.range);
       }
     }
@@ -966,15 +1065,30 @@ void main() {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    if (front) drawImage(front.ci, front, cam);
-    if (fade && front) {
-      const u = Math.min(1, (performance.now() - fade.start) / FADE_MS);
-      if (u < 1) drawImage(fade.ci, front, cam, 1 - u * u * (3 - 2 * u));
-      else fade = null;
+    const drawFront = () => {
+      if (front) drawImage(front.ci, front, cam);
+      if (fade && front) {
+        const u = Math.min(1, (performance.now() - fade.start) / FADE_MS);
+        if (u < 1) drawImage(fade.ci, front, cam, 1 - u * u * (3 - 2 * u));
+        else fade = null;
+      }
+    };
+    // A draft in progress goes under the held image (or the final it is
+    // about to hold), a final over it.
+    const overlay = job && job.overlay && job.stage !== "complete";
+    const drawJob = () => drawImage(job.workCi, { w: job.w, h: job.h, center: job.t.center, distance: job.t.distance }, cam);
+    if (overlay && !job.final && !hold && rangeKeeper() === front) {
+      drawJob();
+      drawFront();
+    } else {
+      drawFront();
+      if (overlay && !job.final) drawJob();
     }
-    if (job && job.overlay && job.stage !== "complete") {
-      drawImage(job.workCi, { w: job.w, h: job.h, center: job.t.center, distance: job.t.distance }, cam);
+    if (hold) {
+      const u = hold.fadeStart ? Math.min(1, (performance.now() - hold.fadeStart) / FADE_MS) : 0;
+      drawImage(hold.ci, hold, cam, 1 - u * u * (3 - 2 * u));
     }
+    if (overlay && job.final) drawJob();
     gl.disable(gl.BLEND);
   }
 
@@ -1092,9 +1206,10 @@ void main() {
       if (workedPrev) adaptFromFrameTime(dt);
       const settled = !!job && sameCam(cam, { center: job.t.center, distance: job.t.distance });
       workedPrev = service(settled);
+      checkHold(cam);
       if (dirty || !sameCam(cam, lastCam)) {
         draw(cam);
-        dirty = !!fade;  // a color fade keeps redrawing until it ends
+        dirty = !!fade || !!(hold && hold.fadeStart);  // fades keep redrawing until they end
         lastCam = cam;
       }
     },

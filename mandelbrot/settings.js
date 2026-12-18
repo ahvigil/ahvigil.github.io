@@ -113,6 +113,7 @@ const settings = (() => {
     els.iter.value = String(iterationScale);
     els.speed.value = String(anim.speed || 2);
     els.dive.checked = !!anim.dive;
+    els.keep.checked = anim.keep !== false;
     els.hold.value = +(hold / 1000).toFixed(2);
   }
 
@@ -171,6 +172,7 @@ const settings = (() => {
       group("Animation",
         row("speed", "Camera speed", select(SPEEDS)),
         row("dive", "Tour dive", checkbox()),
+        row("keep", "Keep sharp pixels while zooming", checkbox()),
         row("hold", "Hold at stop (s)", number(0, 60, 1))));
     dlg.setAttribute("aria-labelledby", "mb-s-title");
     document.body.append(bar, dlg);
@@ -229,6 +231,7 @@ const settings = (() => {
     els.palette.addEventListener("change", changed(() => setPalette(els.palette.value)));
     els.iter.addEventListener("change", changed(() => setIterationScale(Number(els.iter.value))));
     els.dive.addEventListener("change", changed(() => setAnim({ dive: els.dive.checked })));
+    els.keep.addEventListener("change", changed(() => setAnim({ keep: els.keep.checked })));
     els.speed.addEventListener("change", changed(() => setAnim({ speed: Number(els.speed.value) })));
 
     // Number inputs apply on input (when valid) and re-sync on change (blur/enter).

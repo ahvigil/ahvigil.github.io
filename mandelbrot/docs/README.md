@@ -140,6 +140,16 @@ speed.
   job, because an image's last passes are about 10× cheaper than its first.
   Averaging across jobs made the first frames of each new draft overshoot
   to 100–170 ms.
+- **Zoom continuity (GPU, `?keep=`):** drafts run at the base iteration
+  count and often below full resolution, so letting one replace a settled
+  final made filaments go black and colors jump at the start of every
+  zoom-out, drag, wheel and dive. `gpu.js` now holds the last final on
+  screen over the drafts (drafts take its color range and its iteration
+  count while it covers their view) and lets go once it is 2x blurrier than
+  a draft or under 1/5 of the screen wide. Finals don't finish below the
+  iterations of the image they replace. Click zoom-outs draft their end view
+  once (`camera.js`), so no black border grows behind the camera. The
+  browser test "keeps the sharp image" measures frame-to-frame jumps.
 - **Worker code is stringified**: `renderBand`, `orbitValue`,
   `perturbValue`, `orbitValues` and the reference-orbit functions are
   shipped to workers with `Function.prototype.toString`. Keep them

@@ -284,6 +284,59 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       await page.evaluate(`setPalette("ultra"); setColorMap("equal"); setAutoRange(true); true`);
     });
 
+    await t.test("a shift-click zoom-out keeps the sharp image: no frame jumps", { skip: !(await page.evaluate("gpuRenderer.available")) && "no WebGL2 here" }, async () => {
+      // Every drawn GPU frame is compared with the one before, reprojected to
+      // the new camera: the share of pixels that change a lot. Before the held
+      // image (gpu.js `hold`), the first draft repainted the minibrot's halo
+      // at the base iteration count (black filaments, new colors): 0.25 or more.
+      await render(page, `${base}?location=4&once`);
+      await page.evaluate(`(() => {
+        const c = gpuRenderer.canvas, gl = c.getContext("webgl2"), clr = gl.clear.bind(gl);
+        let drew = false, prev = null, prevCam = null;
+        gl.clear = (m) => { if (!gl.getParameter(gl.FRAMEBUFFER_BINDING)) drew = true; clr(m); };
+        const frame = gpuRenderer.frame;
+        window.__jumps = [];
+        gpuRenderer.frame = (cam) => {
+          drew = false;
+          frame(cam);
+          if (!drew) return;
+          const W = c.width, H = c.height, px = new Uint8Array(W * H * 4);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          if (prev) {
+            const step = cam.distance / 3 / W, pstep = prevCam.distance / 3 / W;
+            const dcx = bigToDouble(bigSub(cam.center.x, prevCam.center.x)), dcy = bigToDouble(bigSub(cam.center.y, prevCam.center.y));
+            let big = 0, m = 0;
+            for (let sy = 4; sy < H - 4; sy += 3) for (let sx = 4; sx < W - 4; sx += 3) {
+              const psx = Math.round(W / 2 + ((sx - W / 2) * step + dcx) / pstep);
+              const psy = Math.round(H / 2 + ((sy - H / 2) * step + dcy) / pstep);
+              if (psx < 0 || psy < 0 || psx >= W || psy >= H) continue;
+              const a = 4 * ((H - 1 - sy) * W + sx), b = 4 * ((H - 1 - psy) * W + psx);
+              m++;
+              if ((Math.abs(px[a] - prev[b]) + Math.abs(px[a + 1] - prev[b + 1]) + Math.abs(px[a + 2] - prev[b + 2])) / 3 > 64) big++;
+            }
+            window.__jumps.push(m ? big / m : 0);
+          }
+          prev = px; prevCam = cam;
+        };
+        zoom(stage.clientWidth / 2, stage.clientHeight / 2, 4);
+        return true;
+      })()`);
+      const t0 = Date.now();
+      while (await page.evaluate("camera.animating() || !rendered")) {
+        if (Date.now() - t0 > 30000) throw new Error("zoom never finished");
+        await sleep(100);
+      }
+      await sleep(600);  // color fade
+      const jumps = JSON.parse(await page.evaluate("JSON.stringify(window.__jumps)"));
+      await page.send("Page.navigate", { url: `${base}?location=1&once` });  // drop the hook
+      await sleep(800);
+      assert.ok(jumps.length > 10, `only ${jumps.length} frames drawn`);
+      const worst = Math.max(...jumps);
+      assert.ok(worst < 0.12, `a frame changed ${(100 * worst).toFixed(1)}% of its pixels`);
+      assert.deepEqual(page.errors, []);
+    });
+
     await t.test("tour order: each round visits every stop once, neighbors apart", async () => {
       const bad = await page.evaluate(`(() => {
         const problems = [];
@@ -299,11 +352,11 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
     });
 
     await t.test("URL parameters set the settings; bad values fall back", async () => {
-      const state = "JSON.stringify({ r: rendererPref, scale: iterationScale, speed: anim.speed, dive: anim.dive, map: colorMap, color: colorMode, palette, auto: autoRange, hd: hiRes })";
-      await page.send("Page.navigate", { url: `${base}?renderer=cpu&scale=4&speed=fast&dive=0&map=bands&color=escape&palette=ice&auto=0&hd=1&once` });
+      const state = "JSON.stringify({ r: rendererPref, scale: iterationScale, speed: anim.speed, dive: anim.dive, keep: anim.keep, map: colorMap, color: colorMode, palette, auto: autoRange, hd: hiRes })";
+      await page.send("Page.navigate", { url: `${base}?renderer=cpu&scale=4&speed=fast&dive=0&keep=0&map=bands&color=escape&palette=ice&auto=0&hd=1&once` });
       await sleep(800);
       assert.deepEqual(JSON.parse(await page.evaluate(state)),
-        { r: "cpu", scale: 4, speed: 6, dive: false, map: "bands", color: "escape", palette: "ice", auto: false, hd: true });
+        { r: "cpu", scale: 4, speed: 6, dive: false, keep: false, map: "bands", color: "escape", palette: "ice", auto: false, hd: true });
       await page.send("Page.navigate", { url: `${base}?renderer=nope&scale=-2&speed=bogus&map=nope&color=nope&palette=nope&once` });
       await sleep(800);
       const d = JSON.parse(await page.evaluate(state));

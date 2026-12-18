@@ -103,7 +103,8 @@
  *                 ?color=auto|trap|escape ?map=equal|blend|bands|cycles
  *                 ?renderer=auto|gpu|cpu (?gpu=0 = cpu) ?scale=N (iteration
  *                 multiplier, 1/8 to 16) ?speed=slow|relaxed|brisk|fast|N
- *                 ?dive=0|1
+ *                 ?dive=0|1 ?keep=0|1 (keep the sharper settled image on screen
+ *                 while zooming, until the new one is as good; default 1)
  */
 /*
  * Code layout. Classic scripts share one global scope; each file defines one
@@ -143,7 +144,7 @@
  *   wheel/pinch/drag move the camera itself and report the new view with
  *   moveTo(center, distance).
  *
- * Shared preferences: anim = { clickMs, dive, diveMs } and hold (ms).
+ * Shared preferences: anim = { clickMs, dive, diveMs, speed, keep } and hold (ms).
  */
 
 const hud = document.getElementById("hud");
@@ -231,20 +232,22 @@ const COLOR_MAPS = ["equal", "blend", "bands", "cycles"];
 let colorMap = [params.get("map"), stored("mb-colormap")].find((m) => COLOR_MAPS.includes(m)) || "equal";
 // Camera speed (e-folds per second at peak, see camera.js) and the minimum
 // click-zoom and dive durations it may stretch.
-let anim = { clickMs: 500, dive: true, diveMs: 4000, speed: 2 };
+let anim = { clickMs: 500, dive: true, diveMs: 4000, speed: 2, keep: true };
 try { anim = { ...anim, ...JSON.parse(stored("mb-anim") || "{}") }; } catch (err) { /* ignore */ }
 // The click-zoom and dive durations are no longer settings (camera speed
 // replaced them): ignore values saved by older versions.
 anim.clickMs = 500;
 anim.diveMs = 4000;
 // URL overrides for this visit (not saved unless changed in settings):
-// ?speed=slow|relaxed|brisk|fast or e-folds per second, ?dive=0|1.
+// ?speed=slow|relaxed|brisk|fast or e-folds per second, ?dive=0|1, ?keep=0|1.
 const SPEED_NAMES = { slow: 1.25, relaxed: 2, brisk: 3.5, fast: 6 };
 if (params.has("speed")) {
   const v = SPEED_NAMES[params.get("speed")] || num("speed", 0);
   if (v > 0) anim.speed = Math.min(Math.max(v, 0.25), 20);
 }
 if (params.has("dive")) anim.dive = params.get("dive") !== "0";
+// Keep sharp pixels while zooming (gpu.js `hold`): blur over fresh but rougher drafts.
+if (params.has("keep")) anim.keep = params.get("keep") !== "0";
 // Tour hold (ms): ?hold= wins, then the saved preference, then 5 s.
 let hold = params.has("hold") ? Math.max(0, num("hold", 5)) * 1000
   : Number.isFinite(anim.hold) ? Math.max(0, anim.hold) : 5000;

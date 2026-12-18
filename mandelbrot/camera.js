@@ -271,8 +271,14 @@ const camera = (() => {
     const moving = (!!run && !paused) || pointers.size > 0 || now < wheelUntil;
     if (moving) {
       // Click zoom-ins skip drafts: the current image, stretched, already
-      // covers the screen (see startAnim).
-      if (api.cam !== lastDraft && api.target && !(run && !run.drafts)) {
+      // covers the screen (see startAnim). Click zoom-outs draft their end
+      // view once, which contains every view on the way.
+      if (run && run.endDraft) {
+        if (lastDraft !== run.end) {
+          lastDraft = run.end;
+          renderer.setTarget({ center: run.end.center, distance: run.end.distance, maxColor: run.end.maxColor, final: false });
+        }
+      } else if (api.cam !== lastDraft && api.target && !(run && !run.drafts)) {
         lastDraft = api.cam;
         renderer.setTarget({ center: api.cam.center, distance: api.cam.distance, maxColor: api.target.maxColor, final: false });
       }
@@ -319,6 +325,9 @@ const camera = (() => {
       // image is the preview. Draft renders there would use the base
       // iteration count, which can paint slow-escaping filaments black.
       drafts: how === "dive" || t.distance >= from.distance,
+      // Drafts that chase the camera out lag a frame or more behind it, so a
+      // black border grows around each one until the next arrives.
+      endDraft: how !== "dive" && t.distance > from.distance,
     };
     needFinal = true;
     awaiting = false;
