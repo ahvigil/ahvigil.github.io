@@ -477,7 +477,11 @@ function zoom(x, y, factor) {
   const step = cam.distance / 3 / stage.clientWidth;
   const dx = (x - stage.clientWidth / 2) * step;
   const dy = (y - stage.clientHeight / 2) * step;
-  const distance = view[2] * factor;
+  // Mid-dive (moving or paused), the target is the next stop, not what's on
+  // screen: zoom from the camera. Otherwise build on the target, so rapid
+  // clicks while exploring add up.
+  const base = mode === "tour" && camera.animating() ? cam.distance : view[2];
+  const distance = base * factor;
   // Never drop bits the center already has, so zooming back in returns exactly.
   const bits = Math.max(precisionFor(distance / 3 / 8192), cam.center.x.e, cam.center.y.e);
   const c = {

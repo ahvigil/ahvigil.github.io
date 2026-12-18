@@ -193,6 +193,22 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       assert.notEqual(await page.evaluate("camera.cam.distance"), a, "camera didn't resume");
     });
 
+    await t.test("clicking mid-dive zooms from what's on screen, not the next stop", async () => {
+      await render(page, base);
+      await page.evaluate("setAnim({ speed: 2 }); go(1); true");
+      await sleep(1500);
+      await page.evaluate("togglePause(); true");  // freeze the camera so the reading holds
+      assert.equal(await page.evaluate("camera.animating()"), true, "expected to be mid-dive");
+      const r = JSON.parse(await page.evaluate(`(() => {
+        const onScreen = camera.cam.distance, stop = view[2];
+        zoom(stage.clientWidth / 2, stage.clientHeight / 2, 0.25);
+        return JSON.stringify({ onScreen, stop, target: view[2], mode });
+      })()`));
+      assert.equal(r.mode, "explore");
+      assert.ok(Math.abs(r.target / (r.onScreen * 0.25) - 1) < 1e-9,
+        `target ${r.target} should be on-screen ${r.onScreen} / 4 (next stop was ${r.stop})`);
+    });
+
     await t.test("tour order: each round visits every stop once, neighbors apart", async () => {
       const bad = await page.evaluate(`(() => {
         const problems = [];
