@@ -20,8 +20,8 @@ Read `docs/README.md` first: layout, tests, deploy, adding tour stops, pitfalls.
   `camera.js`)? Measure it against the previous commit:
   `tools/frame-jumps.js` (image jumps while zooming) and `tools/bench-zoom.js`
   (time to final, drafts per second). Usage and caveats are in
-  `docs/README.md` ("Measuring smoothness and speed"). Each run takes under
-  a minute. Keep benchmarks that short and wait on them with a monitor, not
+  `docs/README.md` ("Measuring smoothness and speed"). Each run takes
+  seconds. Keep benchmarks that short and wait on them with a monitor, not
   sleeps.
 - Performance changes ship only if measured faster on the real GPU (A/B,
   interleaved runs, medians; differences under ~10% are noise). Record the

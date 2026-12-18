@@ -7,8 +7,10 @@
 //   *_SITE   directories holding mandelbrot/, e.g. a commit to compare with:
 //            mkdir /tmp/old && git archive <rev> mandelbrot | tar -x -C /tmp/old
 //            and this checkout (the directory above mandelbrot/)
-//   rounds   default 1 (about 50 s); each round runs both copies
-// env: STOPS=4,10 (tour stops to zoom at), ZOOMS=3 (zoom-out/in pairs per stop),
+//   rounds   default 1 (about 10 s); each round runs both copies
+// env: STOPS=4,10 (tour stops to zoom at), ZOOMS=2 (zoom-out/in pairs per stop),
+//      DPR=1 (device scale; docs/perf-gpu.md's older numbers used 2, which is
+//      4x the pixels and several times slower),
 //      DRAFTS=1 (also measure drafts per second while dragging),
 //      MAX_S=0 (stop after this many seconds and report what's in; 0 = no cap),
 //      CHROME=/path/to/chrome
@@ -19,7 +21,7 @@
 //   drafts/s wheel    images completed per second during a wheel zoom in then out
 //   drafts/s drag     the same during a drag (with DRAFTS=1)
 // Counts come from gl.fenceSync calls (one per completed image), so they work on
-// any version of gpu.js. Window 1600x1000 at device scale 2, as in docs/perf-gpu.md.
+// any version of gpu.js. Window 1600x1000 at device scale DPR.
 // Medians of a few samples move by ±5-10% between runs: rerun before trusting
 // a difference that small.
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path"), http = require("node:http");
@@ -28,13 +30,13 @@ const { spawn } = require("node:child_process");
 const [OLD, NEW] = process.argv.slice(2, 4).map((p) => p && path.resolve(p));
 const ROUNDS = Number(process.argv[4] || 1);
 const STOPS = (process.env.STOPS || "4,10").split(",").map(Number);
-const ZOOMS = Number(process.env.ZOOMS || 3);
+const ZOOMS = Number(process.env.ZOOMS || 2);
 const MAX_S = Number(process.env.MAX_S || 0);
 const CHROME = process.env.CHROME || [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser",
 ].find((p) => fs.existsSync(p));
-const W = 1600, H = 1000, DPR = 2;
+const W = 1600, H = 1000, DPR = Number(process.env.DPR || 1);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function serve(root) {
@@ -75,13 +77,21 @@ async function page(port) {
   return { send, ev, close: () => ws.close() };
 }
 
+// Waits in the page (checked every frame, one round trip) until expr is true.
+const until = (p, expr, ms = 120000) => p.ev(`new Promise((resolve, reject) => {
+  const t0 = performance.now();
+  const tick = () => { if (${expr}) resolve(true); else if (performance.now() - t0 > ${ms}) reject(new Error("timed out: " + ${JSON.stringify(expr)})); else requestAnimationFrame(tick); };
+  tick();
+})`);
+
+let loads = 0;
 async function load(p, base, stop) {
-  await p.send("Page.navigate", { url: `${base}?location=${stop}&once&renderer=gpu` });
-  await sleep(300);
-  for (const t0 = Date.now(); !(await p.ev("typeof rendered !== 'undefined' && rendered && renderer.status().done")); await sleep(100)) {
-    if (Date.now() - t0 > 120000) throw new Error("timed out loading stop " + stop);
+  const tag = `bench=${++loads}`;  // tells the new document from the old one
+  await p.send("Page.navigate", { url: `${base}?location=${stop}&once&renderer=gpu&${tag}` });
+  for (const t0 = Date.now(); !(await p.ev(`location.search.endsWith(${JSON.stringify(tag)}) && document.readyState === "complete"`).catch(() => false)); await sleep(20)) {
+    if (Date.now() - t0 > 30000) throw new Error("timed out loading stop " + stop);
   }
-  await sleep(300);
+  await until(p, "typeof rendered !== 'undefined' && rendered && renderer.status().done");
 }
 
 // Click zoom near the center; ms from the end of the animation to done.

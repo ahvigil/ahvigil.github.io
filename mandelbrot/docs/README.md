@@ -88,7 +88,7 @@ Two dev tools in `tools/` drive headless Chrome on the real GPU, like the
 browser tests. Run them after changing how `gpu.js` or `camera.js` draws,
 iterates or schedules work. Compare against the code before your change
 (`git archive <rev> mandelbrot | tar -x -C /tmp/old`), and keep runs short:
-the defaults take under a minute.
+the defaults take seconds, so keep them that way.
 
 - `node tools/frame-jumps.js [SITE] [OUTDIR] [scenario...]`: how much the
   image jumps between frames during click zoom in/out, wheel, drag and a
@@ -100,7 +100,9 @@ the defaults take under a minute.
 - `node tools/bench-zoom.js OLD_SITE NEW_SITE [rounds]`: A/B time to the
   final image after click zooms, and drafts per second while wheeling or
   dragging (`DRAFTS=1`). The two copies alternate within each round, and it
-  reports medians. Differences under about 10% are within run-to-run noise.
+  reports medians. It renders at device scale 1 (`DPR=2` for retina-sized
+  canvases, about 4x slower). Differences under about 10% are within
+  run-to-run noise.
 
 `docs/perf-gpu.md` ("Zoom continuity") has the numbers from when these were
 written, and what they found.

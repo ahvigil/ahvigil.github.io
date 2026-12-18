@@ -152,14 +152,26 @@ function png(W, H, rgba) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
 }
 
-async function waitFor(page, expr, ms = 60000) {
-  for (const t0 = Date.now(); !(await page.evaluate(expr)); await sleep(100)) {
-    if (Date.now() - t0 > ms) throw new Error("timed out waiting for " + expr);
+// Waits in the page (checked every frame, one round trip) until expr is true.
+const waitFor = (page, expr, ms = 60000) => page.evaluate(`new Promise((resolve, reject) => {
+  const t0 = performance.now();
+  const tick = () => { if (${expr}) resolve(true); else if (performance.now() - t0 > ${ms}) reject(new Error("timed out waiting for " + ${JSON.stringify(expr)})); else requestAnimationFrame(tick); };
+  tick();
+})`);
+
+// Navigates and waits for the new document (not the old one) to load.
+let loads = 0;
+async function navigate(page, url) {
+  const tag = `jumps=${++loads}`;
+  await page.send("Page.navigate", { url: `${url}&${tag}` });
+  for (const t0 = Date.now(); !(await page.evaluate(`location.search.endsWith(${JSON.stringify(tag)}) && document.readyState === "complete"`).catch(() => false)); await sleep(20)) {
+    if (Date.now() - t0 > 30000) throw new Error("timed out loading " + url);
   }
 }
 
 const wheel = (p, dy) => p.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 420, y: 240, deltaX: 0, deltaY: dy });
-const settled = (p) => waitFor(p, "!camera.animating() && rendered").then(() => sleep(800));  // + color fade
+const FADE = 500;  // gpu.js FADE_MS (400) and a little
+const settled = (p) => waitFor(p, "!camera.animating() && rendered").then(() => sleep(FADE));
 const SCENARIOS = {
   zoomin: async (p) => { await p.evaluate("zoom(stage.clientWidth * 0.55, stage.clientHeight * 0.45, 0.25); true"); await settled(p); },
   zoomout: async (p) => { await p.evaluate("zoom(stage.clientWidth / 2, stage.clientHeight / 2, 4); true"); await settled(p); },
@@ -192,10 +204,9 @@ const SCENARIOS = {
   try {
     for (const name of Object.keys(SCENARIOS)) {
       if (ONLY.length && !ONLY.includes(name)) continue;
-      await page.send("Page.navigate", { url: `${base}?${process.env.Q || "location=4&once"}` });
-      await sleep(300);
+      await navigate(page, `${base}?${process.env.Q || "location=4&once"}`);
       await waitFor(page, "typeof rendered !== 'undefined' && rendered && renderer.name === 'gpu'");
-      await sleep(800);  // color fade
+      await sleep(FADE);
       await page.evaluate("hud.style.display = 'none'; true");
       await page.evaluate(hook(FRAMES));
       await SCENARIOS[name](page);
