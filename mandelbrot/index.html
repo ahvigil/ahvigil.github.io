@@ -93,9 +93,10 @@
  * (BigInt fixed point), and each pixel iterates only its small offset from
  * that orbit in ordinary doubles, which reaches down to about 1e-290.
  *
- * The URL tracks the current view, so reloading resumes where you left off.
+ * The URL tracks the current view while exploring, so reloading resumes
+ * there; on the tour it doesn't, so reloading starts at a random stop.
  *
- * URL parameters: ?location=N ?iterations=N ?hold=SECONDS ?once
+ * URL parameters: ?location=N (default: random) ?iterations=N ?hold=SECONDS ?once
  *                 ?at=X,Y,DISTANCE[,MAX_COLOR] ?palette=NAME ?auto=0 ?hd=1
  *                 ?color=auto|trap|escape ?map=equal|blend|bands|cycles
  *                 ?renderer=auto|gpu|cpu (?gpu=0 = cpu) ?scale=N (iteration
@@ -188,7 +189,8 @@ if (at.length >= 3 && at.length <= 4 && at.every(Number.isFinite)) {
 }
 let n = locations.length;
 let iterations = Math.max(1, Math.floor(num("iterations", 500)));
-let current = ((Math.floor(num("location", 0)) % n) + n) % n;  // stop on screen (index into locations)
+// Stop on screen (index into locations): ?location=N, else a random stop.
+let current = ((Math.floor(num("location", Math.random() * n)) % n) + n) % n;
 // The tour visits the stops in random order: `order` is a shuffle of all
 // of them starting with `first`, reshuffled each time round; `pos` is the
 // position in it. Stops in the same neighborhood (centers within 0.05) are
@@ -394,7 +396,8 @@ function saveState() {
     q.set("at", coords().split(" ").join(","));
     q.delete("location");
   } else if (locations === TOUR) {
-    q.set("location", String(current));
+    // The tour isn't pinned in the URL: reloading starts at a random stop.
+    q.delete("location");
     q.delete("at");
   }
   if (hiRes) q.set("hd", "1"); else q.delete("hd");
@@ -436,7 +439,7 @@ function scheduleAdvance() {
   }
 }
 
-// Back to the start of the built-in tour, as on a fresh load: drops a ?at=
+// Restarts the built-in tour at a random stop, as on a fresh load: drops a ?at=
 // view and ?once, unpauses, and resets the iteration multiplier. Palette and
 // coloring preferences stay.
 function resetTour() {
@@ -447,8 +450,8 @@ function resetTour() {
   once = false;
   paused = false;
   iterationScale = 1;
-  current = 0;
-  order = shuffled(0);
+  current = Math.floor(Math.random() * n);
+  order = shuffled(current);
   pos = 0;
   go(0);
 }

@@ -66,9 +66,10 @@ Keys that work anytime:
 While exploring, the HUD shows the coordinates, the iteration count and the
 coloring in use. Iterations rise on their own as you zoom deeper.
 
-**Saving and sharing a view.** The address bar always holds the current view
-(`?at=…` while exploring, `?location=N` on the tour). Reloading picks up
-where you were, and copying the URL shares that exact view.
+**Saving and sharing a view.** While exploring, the address bar holds the
+current view (`?at=…`): reloading picks up where you were, and copying the
+URL shares that exact view. The tour starts at a random stop, and so does
+each reload; add `?location=N` to start at a particular one.
 
 **How deep you can go.** The GPU renderer, and the CPU renderer in hi-res,
 reach far deeper than the tour does. The CPU renderer in lo-res stops at
@@ -118,7 +119,7 @@ aren't valid are ignored.
 
 | Parameter | Effect |
 |---|---|
-| `location=N` | Start the tour at stop N (0–10) |
+| `location=N` | Start the tour at stop N (0–10) instead of a random one |
 | `at=X,Y,DISTANCE[,MAX_COLOR]` | Show one view and stay there. DISTANCE is the zoom depth (6.75 is the whole set; the view is DISTANCE/3 wide). X and Y keep every digit you give. |
 | `once` | Show the first stop and don't advance |
 | `hold=SECONDS` | Time at each stop (default 5) |
