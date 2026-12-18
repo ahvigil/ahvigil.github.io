@@ -262,9 +262,15 @@ void main() {
   vec2 sp = vec2(gl_FragCoord.x, uCanvas.y - gl_FragCoord.y);
   vec2 uv = (sp - uCenter) / uSize + 0.5;
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0) discard;
-  o = texture(uTex, clamp(uv * uImg, vec2(0.5), uImg - 0.5) / uTexSize);
-  o.a *= uAlpha;
+  // Color textures are premultiplied (unfinished pixels are 0,0,0,0), so the
+  // linear filter doesn't darken colors next to them (draw: ONE, 1 - alpha).
+  o = texture(uTex, clamp(uv * uImg, vec2(0.5), uImg - 0.5) / uTexSize) * uAlpha;
 }`;
+  // Copies texels 1:1 (the final's progress overlay into T.show, see stepShow).
+  const FS_COPY = `${HEAD}
+uniform sampler2D uTex;
+out vec4 o;
+void main() { o = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0); }`;
 
   // --- GL plumbing --------------------------------------------------------------
 
@@ -338,8 +344,8 @@ void main() {
 
   function freeTargets() {
     if (!T) return;
-    T.s0.concat(T.s1, T.s2, T.color).forEach((t) => gl.deleteTexture(t));
-    T.sf.concat(T.cf).forEach((f) => gl.deleteFramebuffer(f));
+    T.s0.concat(T.s1, T.s2, T.color, [T.show]).forEach((t) => gl.deleteTexture(t));
+    T.sf.concat(T.cf, [T.showf]).forEach((f) => gl.deleteFramebuffer(f));
     T = null;
   }
 
@@ -364,8 +370,9 @@ void main() {
     const color = [0, 1, 2].map(() => tex2d(gl.RGBA8, w, h, gl.LINEAR));
     const sf = [fbo([s0[0], s1[0], s2[0]]), fbo([s0[1], s1[1], s2[1]])];
     const cf = color.map((c) => fbo([c]));
-    T = { w, h, s0, s1, s2, color, sf, cf };
-    if (sf.includes(null) || cf.includes(null)) return fail("couldn't create render targets");
+    const show = tex2d(gl.RGBA8, w, h, gl.LINEAR), showf = fbo([show]);
+    T = { w, h, s0, s1, s2, color, sf, cf, show, showf };
+    if (sf.includes(null) || cf.includes(null) || !showf) return fail("couldn't create render targets");
     cur = 0;
     dirty = true;
     return true;
@@ -605,6 +612,7 @@ void main() {
     u1f(P, "uLo", range.lo);
     u1f(P, "uHi", range.hi);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (!complete) overlayAt = performance.now();
     dirty = true;
     return true;
   }
@@ -649,6 +657,36 @@ void main() {
   let fade = null;           // { ci, start, img }: image (img's geometry) colored the old way, fading out
   const reducedMotion = typeof matchMedia === "function" &&
     matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // A final's progress overlay eases in. Each step of its refinement (a few
+  // passes, a doubling) reveals a band of newly escaped pixels at full
+  // resolution over a blocky draft, and shown as is these popped: 2-10% of
+  // the pixels changed sharply from one frame to the next with the camera
+  // still. T.show follows the overlay with a time constant of SHOW_MS
+  // (exponential, premultiplied), and it is what gets drawn.
+  const SHOW_MS = 80;
+  const SHOW = -1;            // drawImage: T.show instead of a color texture
+  let showAt = 0;             // when T.show was last stepped (0: clear it first)
+  let overlayAt = 0;          // when a progress overlay was last colored
+
+  function stepShow(j) {
+    const now = performance.now();
+    const dt = showAt ? Math.min(now - showAt, SHOW_MS) : 1000 / 60;
+    const k = reducedMotion ? 1 : 1 - Math.exp(-dt / SHOW_MS);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.showf);
+    gl.viewport(0, 0, j.w, j.h);
+    if (!showAt) gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
+    showAt = now;
+    gl.blendColor(0, 0, 0, k);
+    gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+    const P = use(progs.copy);
+    bindTex(0, T.color[j.workCi]);
+    u1i(P, "uTex", 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
 
   // A color texture not in use by any of `used`.
   function freeCi(...used) {
@@ -731,6 +769,7 @@ void main() {
       useful: inherited ? floorImg.useful : 0,  // see pollStats; inherited without a probe, pass on the source's
     };
     if (fade && (hold || job.workCi === fade.ci)) fade = null;  // its texture is needed
+    if (final && !restart) showAt = 0;  // the overlay eases in from nothing
     if (final) effIter = limit;
     tryBegin(job);
     ensureRef(job);
@@ -1072,7 +1111,7 @@ void main() {
     const dx = bigToDouble(bigSub(meta.center.x, cam.center.x)) / camStep;
     const dy = bigToDouble(bigSub(meta.center.y, cam.center.y)) / camStep;
     const P = use(progs.draw);
-    bindTex(0, T.color[ci]);
+    bindTex(0, ci === SHOW ? T.show : T.color[ci]);
     u1i(P, "uTex", 0);
     u2f(P, "uImg", meta.w, meta.h);
     u2f(P, "uTexSize", T.w, T.h);
@@ -1089,7 +1128,7 @@ void main() {
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);  // premultiplied (FS_DRAW)
     const drawFade = () => {
       if (!fade) return;
       const u = Math.min(1, (performance.now() - fade.start) / FADE_MS);
@@ -1114,7 +1153,10 @@ void main() {
       const u = hold.fadeStart ? Math.min(1, (performance.now() - hold.fadeStart) / FADE_MS) : 0;
       drawImage(hold.ci, hold, cam, 1 - u * u * (3 - 2 * u));
     }
-    if (overlay && job.final) drawJob();
+    if (overlay && job.final) {
+      stepShow(job);
+      drawImage(SHOW, { w: job.w, h: job.h, center: job.t.center, distance: job.t.distance }, cam);
+    }
     gl.disable(gl.BLEND);
   }
 
@@ -1138,6 +1180,7 @@ void main() {
       progs.reduce = program(FS_REDUCE);
       progs.color = program(FS_COLOR);
       progs.draw = program(FS_DRAW);
+      progs.copy = program(FS_COPY);
       // Can we render to MRT float targets here?
       const a = tex2d(gl.RGBA32F, 4, 4, gl.NEAREST), b = tex2d(gl.RGBA32F, 4, 4, gl.NEAREST);
       const f = fbo([a, b]);
@@ -1235,7 +1278,9 @@ void main() {
       checkHold(cam);
       if (dirty || !sameCam(cam, lastCam)) {
         draw(cam);
-        dirty = !!fade || !!(hold && hold.fadeStart);  // fades keep redrawing until they end
+        // Fades keep redrawing until they end, the final's overlay until it has eased in.
+        dirty = !!fade || !!(hold && hold.fadeStart) ||
+          (!!job && job.final && job.overlay && job.stage !== "complete" && now - overlayAt < 5 * SHOW_MS);
         lastCam = cam;
       }
     },
