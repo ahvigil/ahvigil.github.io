@@ -90,15 +90,34 @@ async function openPage(port) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Polls a page expression every 50 ms until it's truthy. Evaluating can
+// fail while a navigation swaps documents; that counts as not yet.
+async function waitFor(page, expr, what, timeoutMs = 30000) {
+  const t0 = Date.now();
+  for (;;) {
+    try { if (await page.evaluate(expr)) return; } catch (err) { /* mid-navigation */ }
+    if (Date.now() - t0 > timeoutMs) throw new Error(`timed out waiting for ${what}`);
+    await sleep(50);
+  }
+}
+
+// True once the page's script has run to the end (its last steps set the
+// camera and fill in the HUD).
+const READY = `document.readyState === "complete" && (() => {
+  try { return !!camera.cam && hud.textContent !== ""; } catch (err) { return false; } })()`;
+
+// Navigates to url and waits until the new page has started up. The marker
+// keeps the old document from passing for the new one.
+async function load(page, url) {
+  await page.evaluate("window.__stale = true");
+  await page.send("Page.navigate", { url });
+  await waitFor(page, `!window.__stale && ${READY}`, `loading ${url}`);
+}
+
 // Loads url and waits until the page reports its view rendered.
 async function render(page, url, timeoutMs = 90000) {
-  await page.send("Page.navigate", { url });
-  await sleep(500);
-  const t0 = Date.now();
-  while (!(await page.evaluate("typeof rendered !== 'undefined' && rendered"))) {
-    if (Date.now() - t0 > timeoutMs) throw new Error(`timed out rendering ${url}`);
-    await sleep(250);
-  }
+  await load(page, url);
+  await waitFor(page, "rendered", `rendering ${url}`, timeoutMs);
   await sleep(600);  // color fade
   await page.evaluate(`hud.style.display = "none";
     for (const el of document.querySelectorAll("#mb-bar")) el.style.display = "none"; true`);
@@ -170,12 +189,7 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
     await t.test("tour loads and dives without errors", async () => {
       await render(page, base);
       await page.evaluate("setAnim({ speed: 8 }); go(1); true");
-      await sleep(300);
-      const t0 = Date.now();
-      while (await page.evaluate("camera.animating() || !rendered")) {
-        if (Date.now() - t0 > 120000) throw new Error("dive never finished");
-        await sleep(250);
-      }
+      await waitFor(page, "!camera.animating() && rendered", "the dive to finish", 120000);
       assert.deepEqual(page.errors, []);
     });
 
@@ -214,31 +228,26 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       // show; they just mustn't throw or hang while being read exactly.
       for (const at of ["0e999999999,0,1", "1e-99999999,0,1"]) {
         page.errors.length = 0;
-        await page.send("Page.navigate", { url: `${base}?at=${at}` });
-        await sleep(800);
+        await load(page, `${base}?at=${at}`);
         assert.deepEqual(page.errors, [], `?at=${at}`);
         assert.equal(await page.evaluate("view[0] === 0 && view[2] === 1"), true, `?at=${at}`);
       }
       for (const at of ["0,0,0", "0,0,-1", "0,0,1e-320", "0,0,100"]) {
         page.errors.length = 0;
-        await page.send("Page.navigate", { url: `${base}?at=${at}` });
-        await sleep(800);
+        await load(page, `${base}?at=${at}`);
         assert.deepEqual(page.errors, [], `?at=${at}`);
         const s = JSON.parse(await page.evaluate("JSON.stringify({ tour: locations === TOUR, once, mode })"));
         assert.deepEqual(s, { tour: true, once: false, mode: "tour" }, `?at=${at}`);
       }
-      await page.send("Page.navigate", { url: `${base}?at=-0.75,0.1,1e-5` });
-      await sleep(800);
+      await load(page, `${base}?at=-0.75,0.1,1e-5`);
       assert.equal(await page.evaluate("locations === TOUR"), false, "a valid ?at= still shows that view");
     });
 
     await t.test("?location=N&once stays in the URL; a moving tour's stop doesn't", async () => {
-      await page.send("Page.navigate", { url: `${base}?location=3&once` });
-      await sleep(800);
+      await load(page, `${base}?location=3&once`);
       assert.equal(await page.evaluate("current"), 3);
       assert.equal(await page.evaluate("location.search"), "?location=3&once");
-      await page.send("Page.navigate", { url: `${base}?location=3` });
-      await sleep(800);
+      await load(page, `${base}?location=3`);
       assert.equal(await page.evaluate("current"), 3);
       assert.equal(await page.evaluate("new URLSearchParams(location.search).has('location')"), false);
     });
@@ -263,8 +272,7 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
     });
 
     await t.test("share links carry the view and any non-default look", async () => {
-      await page.send("Page.navigate", { url: `${base}?location=3&once` });
-      await sleep(800);
+      await load(page, `${base}?location=3&once`);
       let u = new URL(await page.evaluate("shareUrl()"));
       assert.equal(u.pathname, "/mandelbrot/");
       assert.deepEqual([...u.searchParams.keys()], ["location"], "defaults stay out");
@@ -276,8 +284,7 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       assert.equal(u.searchParams.has("location"), false);
       assert.deepEqual([u.searchParams.get("palette"), u.searchParams.get("map"), u.searchParams.get("auto")], ["fire", "bands", "0"]);
       // Opening the link shows the same view and look.
-      await page.send("Page.navigate", { url: u.href.replace(/^http:\/\/[^/]+/, base.replace(/\/mandelbrot\/$/, "")) });
-      await sleep(800);
+      await load(page, u.href.replace(/^http:\/\/[^/]+/, base.replace(/\/mandelbrot\/$/, "")));
       assert.deepEqual(JSON.parse(await page.evaluate("JSON.stringify({ at: coords().split(' ').join(','), palette, colorMap, autoRange })")),
         { at: u.searchParams.get("at"), palette: "fire", colorMap: "bands", autoRange: false });
       // Leave the stored preferences as the other tests expect them.
@@ -322,15 +329,10 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
         zoom(stage.clientWidth / 2, stage.clientHeight / 2, 4);
         return true;
       })()`);
-      const t0 = Date.now();
-      while (await page.evaluate("camera.animating() || !rendered")) {
-        if (Date.now() - t0 > 30000) throw new Error("zoom never finished");
-        await sleep(100);
-      }
+      await waitFor(page, "!camera.animating() && rendered", "the zoom to finish");
       await sleep(600);  // color fade
       const jumps = JSON.parse(await page.evaluate("JSON.stringify(window.__jumps)"));
-      await page.send("Page.navigate", { url: `${base}?location=1&once` });  // drop the hook
-      await sleep(800);
+      await load(page, `${base}?location=1&once`);  // drop the hook
       assert.ok(jumps.length > 10, `only ${jumps.length} frames drawn`);
       const worst = Math.max(...jumps);
       assert.ok(worst < 0.12, `a frame changed ${(100 * worst).toFixed(1)}% of its pixels`);
@@ -353,12 +355,10 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
 
     await t.test("URL parameters set the settings; bad values fall back", async () => {
       const state = "JSON.stringify({ r: rendererPref, scale: iterationScale, speed: anim.speed, dive: anim.dive, keep: anim.keep, map: colorMap, color: colorMode, palette, auto: autoRange, hd: hiRes })";
-      await page.send("Page.navigate", { url: `${base}?renderer=cpu&scale=4&speed=fast&dive=0&keep=0&map=bands&color=escape&palette=ice&auto=0&hd=1&once` });
-      await sleep(800);
+      await load(page, `${base}?renderer=cpu&scale=4&speed=fast&dive=0&keep=0&map=bands&color=escape&palette=ice&auto=0&hd=1&once`);
       assert.deepEqual(JSON.parse(await page.evaluate(state)),
         { r: "cpu", scale: 4, speed: 6, dive: false, keep: false, map: "bands", color: "escape", palette: "ice", auto: false, hd: true });
-      await page.send("Page.navigate", { url: `${base}?renderer=nope&scale=-2&speed=bogus&map=nope&color=nope&palette=nope&once` });
-      await sleep(800);
+      await load(page, `${base}?renderer=nope&scale=-2&speed=bogus&map=nope&color=nope&palette=nope&once`);
       const d = JSON.parse(await page.evaluate(state));
       assert.equal(d.scale, 1);
       assert.ok(d.speed > 0 && d.speed !== 6);
@@ -374,8 +374,7 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
         for (const [w, h, touch] of sizes) {
           await page.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: touch });
           await page.send("Emulation.setTouchEmulationEnabled", { enabled: touch, maxTouchPoints: touch ? 5 : 0 });
-          await page.send("Page.navigate", { url: `${base}?location=1&once` });
-          await sleep(800);
+          await load(page, `${base}?location=1&once`);
           for (const m of ["tour", "explore"]) {
             const r = JSON.parse(await page.evaluate(`mode = "${m}"; updateHud("", 60000);
               JSON.stringify((() => { const h = hud.getBoundingClientRect(), b = document.getElementById("mb-bar").getBoundingClientRect();
@@ -398,8 +397,7 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
         "{ const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, ...a) { return k === 'webgl2' ? null : g.call(this, k, ...a); }; }" });
       try {
         page.errors.length = 0;
-        await page.send("Page.navigate", { url: `${base}?location=1&once` });
-        await sleep(800);
+        await load(page, `${base}?location=1&once`);
         assert.equal(await page.evaluate("renderer.name"), "cpu");
         assert.match(await page.evaluate("hud.textContent"), /GPU unavailable \(WebGL2 not supported\): using the CPU renderer/);
         assert.deepEqual(page.errors, []);
@@ -407,8 +405,7 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
         await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: hook.result.identifier });
       }
       // Choosing the CPU isn't a fallback: no notice.
-      await page.send("Page.navigate", { url: `${base}?location=1&once&renderer=cpu` });
-      await sleep(800);
+      await load(page, `${base}?location=1&once&renderer=cpu`);
       assert.doesNotMatch(await page.evaluate("hud.textContent"), /GPU unavailable/);
     });
 
@@ -417,11 +414,11 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       assert.equal(await page.evaluate("renderer.name"), "gpu");
       await page.evaluate(`window.__lose = gpuRenderer.canvas.getContext("webgl2").getExtension("WEBGL_lose_context");
         window.__lose.loseContext(); window.__before = 1; true`);
-      await sleep(500);
+      await waitFor(page, `renderer.name === "cpu"`, "the CPU fallback");
       assert.equal(await page.evaluate("renderer.name"), "cpu");
       assert.match(await page.evaluate("hud.textContent"), /GPU unavailable \(GPU context lost\)/);
       await page.evaluate("window.__lose.restoreContext(); true");
-      await sleep(1500);
+      await waitFor(page, `typeof window.__before === "undefined" && ${READY}`, "the page to reload");
       assert.equal(await page.evaluate("typeof window.__before"), "undefined", "page reloaded");
       assert.equal(await page.evaluate("renderer.name"), "gpu");
       assert.equal(await page.evaluate("new URLSearchParams(location.search).get('at')"), "-0.75,0.1,0.01");
