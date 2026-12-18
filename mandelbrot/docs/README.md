@@ -17,9 +17,10 @@ URL parameter; read it first.
 | `core.js` | Pure math, no DOM (also loads in Node): tour stops (`LOCATIONS`), palettes, per-pixel kernels (`orbitValue`, `perturbValue`, `orbitValues`, `renderBand`), big fixed-point numbers, reference orbits (`makeReference` / `extendReference`, `refWorker`), `trapIsFlat` |
 | `gpu.js` | WebGL2 renderer: perturbation in float32 (floatexp below a pixel step of 1e-30), resumable iteration, drafts while moving, async stats readback, equal-area coloring |
 | `cpu.js` | Fallback renderer in Web Workers; hi-res mode (`h`, `?hd=1`) uses perturbation |
-| `camera.js` | Animation loop, dives between stops (van Wijk smooth zoom), click zoom, pointer/wheel input, pause, speed cap |
+| `camera.js` | Animation loop, dives between stops (van Wijk smooth zoom), click zoom, pointer/wheel input, pause, speed cap, draft overscan |
 | `settings.js` | Settings dialog and the on-screen button bar |
 | `index.html` | Page state, setters, HUD, URL sync, keys, tour order |
+| `tools/` | Dev only: `minibrot.py`, `preview.js` (finding tour stops), `frame-jumps.js`, `bench-zoom.js` (GPU smoothness and speed, see below) |
 | `terminal.html`, `mb.py` | Separate terminal-style versions with their own stop lists |
 
 ## Running and testing
@@ -79,6 +80,29 @@ When a browser test fails:
 - Re-run just that test with `--test-name-pattern`.
 - For the GPU-vs-CPU checks, set `DUMP=/some/dir` to save both renders as
   `.ppm` images.
+
+### Measuring smoothness and speed (GPU)
+
+Two dev tools in `tools/` drive headless Chrome on the real GPU, like the
+browser tests. Run them after changing how `gpu.js` or `camera.js` draws,
+iterates or schedules work. Compare against the code before your change
+(`git archive <rev> mandelbrot | tar -x -C /tmp/old`), and keep runs short:
+the defaults take under a minute.
+
+- `node tools/frame-jumps.js [SITE] [OUTDIR] [scenario...]`: how much the
+  image jumps between frames during click zoom in/out, wheel, drag and a
+  dive. Every drawn frame is compared with the previous one reprojected to
+  the new camera, so motion alone scores about 0. `maxJump` is the worst
+  frame's share of pixels that changed a lot; `black` and `edge` show
+  detail turning black and borders not yet filled. `FRAMES=a-b` saves those
+  frames as PNG to look at.
+- `node tools/bench-zoom.js OLD_SITE NEW_SITE [rounds]`: A/B time to the
+  final image after click zooms, and drafts per second while wheeling or
+  dragging (`DRAFTS=1`). The two copies alternate within each round, and it
+  reports medians. Differences under about 10% are within run-to-run noise.
+
+`docs/perf-gpu.md` ("Zoom continuity") has the numbers from when these were
+written, and what they found.
 
 ## Deploying
 
@@ -143,13 +167,21 @@ speed.
 - **Zoom continuity (GPU, `?keep=`):** drafts run at the base iteration
   count and often below full resolution, so letting one replace a settled
   final made filaments go black and colors jump at the start of every
-  zoom-out, drag, wheel and dive. `gpu.js` now holds the last final on
-  screen over the drafts (drafts take its color range and its iteration
-  count while it covers their view) and lets go once it is 2x blurrier than
-  a draft or under 1/5 of the screen wide. Finals don't finish below the
-  iterations of the image they replace. Click zoom-outs draft their end view
-  once (`camera.js`), so no black border grows behind the camera. The
-  browser test "keeps the sharp image" measures frame-to-frame jumps.
+  zoom-out, drag, wheel and dive.
+  - `gpu.js` holds the last final on screen over the drafts. Drafts take its
+    color range and its iteration count while it covers their view. It lets
+    go (a 400 ms fade) once it is 2x blurrier than a draft or under 1/5 of
+    the screen wide.
+  - Finals start at the iteration count of the image they replace. Images
+    also record the last count that still helped (`useful`), so the count
+    doesn't creep upward click after click.
+  - Click zoom-outs draft their end view once. Other zoom-outs overscan
+    drafts by 1.4x (`camera.js`), so no black border grows behind the camera.
+  - Switching coloring kind (auto: orbit trap <-> escape time) crossfades
+    instead of cutting.
+  - Measure changes here with `tools/frame-jumps.js` and
+    `tools/bench-zoom.js` (see "Measuring smoothness and speed"). The browser
+    test "keeps the sharp image" guards the zoom-out case.
 - **Worker code is stringified**: `renderBand`, `orbitValue`,
   `perturbValue`, `orbitValues` and the reference-orbit functions are
   shipped to workers with `Function.prototype.toString`. Keep them
@@ -167,3 +199,5 @@ Open ideas:
 - Start the final render as soon as a click zoom-in begins, since the GPU
   sits idle during the ~1 s animation.
 - Let the CPU's iteration growth go further at deep minibrots.
+- Zoom continuity: see the list at the end of `perf-gpu.md` ("Zoom
+  continuity").

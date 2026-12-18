@@ -21,6 +21,10 @@ const camera = (() => {
   const DEFAULT_SPEED = 2;
   const maxSpeed = () => (anim && anim.speed > 0 ? anim.speed : DEFAULT_SPEED);
   const WHEEL_SETTLE_MS = 150;
+  // While zooming out, drafts cover this much more than the camera, so they
+  // still fill the screen when they arrive a few frames later (otherwise a
+  // black border grows around each one).
+  const OVERSCAN = 1.4;
   const DRAG_PX = 4;
 
   let run = null;                     // { t0, dur, at(u) -> cam, end: target, pausedAt }
@@ -279,8 +283,10 @@ const camera = (() => {
           renderer.setTarget({ center: run.end.center, distance: run.end.distance, maxColor: run.end.maxColor, final: false });
         }
       } else if (api.cam !== lastDraft && api.target && !(run && !run.drafts)) {
+        const out = !!lastDraft && api.cam.distance > lastDraft.distance;
         lastDraft = api.cam;
-        renderer.setTarget({ center: api.cam.center, distance: api.cam.distance, maxColor: api.target.maxColor, final: false });
+        renderer.setTarget({ center: api.cam.center, distance: api.cam.distance * (out ? OVERSCAN : 1),
+                             maxColor: api.target.maxColor, final: false });
       }
     } else if (paused) {
       // Frozen mid-dive: render what's on screen at full quality (without

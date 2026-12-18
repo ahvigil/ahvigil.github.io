@@ -122,3 +122,114 @@ finished them by overshooting the frame budget, which caused visible stalls.
   click zoom-in. Zoom-ins send no drafts, so the GPU sits idle for the roughly
   600 ms animation. Starting there could cut time-to-final after a click by
   about that much.
+
+## Zoom continuity (held image, `?keep=`)
+
+What the owner noticed: the image changes while zooming. Drafts render at
+the base iteration count (`limitFor`) and often at reduced resolution, and
+the first one to complete replaced the settled final outright. Filaments
+turned black and colors jumped at the start of every zoom-out, drag, wheel
+zoom and dive. Other causes found on the way:
+- Finals could finish with fewer iterations than the image they replaced.
+- Zoom-out drafts lag the camera, so a black border grew around each one.
+- A final restarted on a centered reference blinked its progress overlay off.
+- Auto coloring switching between orbit trap and escape time mid-dive cut
+  instead of blending: `blendRange` can't mix kinds.
+
+How it works now (`gpu.js`, see the comment at `hold`):
+- **Held image.** The last final stays on screen over the drafts. Drafts
+  fill in around it and use its color range, so there's no seam. It fades
+  out over `FADE_MS` once it is stretched to `KEEP_BLUR` (2x) a draft's
+  pixel size, or shrinks below `KEEP_MIN_WIDTH` (1/5) of the screen.
+  Afterwards drafts move toward their own colors in small steps
+  (`KEEP_CATCHUP`).
+- **Iterations.** Drafts never go below the iteration count of the last
+  final while it covers at least `KEEP_COVER` (1/20) of their view. Finals
+  start directly at that count. On a zoom-out they don't probe a doubling
+  past it. On a zoom-in they start from the count that last helped
+  (`useful`) and probe once, as usual. That keeps the count from creeping
+  upward with each click.
+- **Draw order.** Front image, then a draft's progress overlay, then any
+  fading old colors, then the held image, then a final's progress overlay.
+  A draft's overlay must stay under a fade, or it flickers through it.
+- **camera.js.** Click zoom-outs draft their end view once, since it
+  contains every view on the way. Other zoom-outs (wheel, pinch, dives)
+  render drafts at 1.4x the camera's distance (`OVERSCAN`).
+
+### Measurements
+
+Measured with `tools/frame-jumps.js`: 800x500 window, start at stop 4,
+dive to stop 10 over 15 s. "Jump" is the worst frame's share of pixels
+that changed by more than 64 (of 255) from the previous frame reprojected.
+
+| scenario | jump before | jump after | max black before | max black after |
+|---|---|---|---|---|
+| click zoom-in | 0.009 | 0.009 | 0.096 | 0.096 |
+| shift-click zoom-out | 0.21 | 0.067 | 0.31 | 0.007 |
+| 3 quick zoom-outs | 0.26 | 0.099 | 0.27 | 0.067 |
+| wheel zoom-in | 0.24 | 0.056 | 1.0 | 0.58 |
+| wheel zoom-out | 0.37 | 0.13 | 0.31 | 0.22 |
+| drag | 0.21 | 0.036 | 0.21 | 0.04 |
+| dive | 0.59 | 0.28 | 0.16 | 0.03 |
+
+Wheel zoom-in ends at black 0.49 in both versions (the minibrot fills the
+view). The dive's 0.59 was the coloring kind switch; now about 0.02 there.
+
+Cost, measured with `tools/bench-zoom.js`: 1600x1000 at device scale 2,
+medians, against 948874f (before the held image). Time from the end of the
+zoom animation to the final image:
+- stop 4: zoom-out 304 -> 322 ms, zoom-in 404 -> 404 ms
+- stop 10: zoom-out 469 -> 455 ms, zoom-in 505 -> 505 ms
+- drafts per second while wheeling: 12 -> 12
+
+While dragging, drafts per second drops about 20%, since drafts inherit the
+held image's iterations. A 2x cap on those iterations recovered it. But the
+dragged edges, the only draft pixels visible under the held image, measured
+the same with or without the cap (black share in the outer 12%: mean
+0.018-0.026 either way). Capping also put black drafts on screen when a
+wheel zoom-in let go of the held image, so there is no cap. Before the
+`useful` count, finals had to double up to the inherited count, and stop 4
+was 50-72% slower.
+
+### Weaknesses
+
+- Only measured on one GPU (Apple M5 Pro, headless Chrome). No phones, no
+  devices without timer queries, no 120 Hz.
+- On wheel zoom-out, the first tick shows a black border before any draft
+  exists, since overscan only starts with the second draft. Dive zoom-outs
+  still show single-frame jumps of about 0.2-0.28: the colors catching up
+  after the held image is let go.
+- While a dive zooms out under the held image, the drafts around it use its
+  color range, so the outer area looks a little dull until it is let go.
+- Drafts under the held image do their full work even where it covers them.
+- A zoom-out final inherits the count it replaces, even if the wider view
+  needs fewer. Repeated zoom-outs from a deep minibrot keep that count all
+  the way out. This costs time but no detail.
+- The held image's colors are fixed RGBA8 values: it can't be recolored to
+  match drafts, hence the range lock. Keeping its per-pixel values (S1/S2)
+  would allow recoloring, at 2 RGBA32F textures (about 190 MB at 3200x1826).
+- The 1/5-width and 2x-blur thresholds and the catch-up rate are hand-tuned
+  on a few scenarios.
+- `frame-jumps.js` reads every frame back, which slows frame rates. Compare
+  its runs with each other, not with real use.
+
+### Ideas
+
+- Let go only once a draft at full iterations has completed for the current
+  view (request one, keep holding until it lands), instead of predicting
+  from the thresholds. "Never reveal something worse" would then hold at the
+  let-go too.
+- Skip pixels covered by the held image in draft passes (scissor or discard
+  inside its rectangle minus a margin), so draft cost scales with the
+  visible strips. The let-go then needs the idea above.
+- Overscan the first wheel-out draft too: predict direction from the wheel
+  delta, not from the previous draft.
+- Store a compact value texture for the held image (smooth value plus trap
+  value), so it can be recolored with each draft's range. No range lock, no
+  dull outer area, no catch-up.
+- Start the final render during a click zoom-in (also in the list above).
+  The GPU idles during the animation, and the held/stretched image covers
+  the screen anyway.
+- Cap the inherited iteration count on zoom-out by the share of the view
+  the source image covers, so long zoom-outs from deep minibrots come down
+  to the base count.

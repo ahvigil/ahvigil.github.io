@@ -646,7 +646,7 @@ void main() {
   // color range, the old coloring of the same pixels stays in the other color
   // texture and fades out over FADE_MS, instead of the colors jumping.
   const FADE_MS = 400;
-  let fade = null;           // { ci, start }: image colored the old way, fading out
+  let fade = null;           // { ci, start, img }: image (img's geometry) colored the old way, fading out
   const reducedMotion = typeof matchMedia === "function" &&
     matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -663,7 +663,7 @@ void main() {
     colorize(j, true, newCi, range);
     front = { ...front, ci: newCi };
     j.workCi = newCi;
-    fade = reducedMotion ? null : { ci: oldCi, start: performance.now() };
+    fade = reducedMotion ? null : { ci: oldCi, start: performance.now(), img: front };
   }
   let effIter = 0;
   let dirty = true, lastCam = null;
@@ -693,13 +693,25 @@ void main() {
     // covers a good part of the view (a held image, a click zoom's previous
     // view, a wheel zoom's start): otherwise filaments it showed turn black,
     // in drafts at once and in a final when it completes (see pollStats).
-    let floor = 0;
+    let floor = 0, floorImg = null;
     if (keepOn()) {
       for (const img of [front, hold, lastFinal]) {
-        if (img && img.final && img.limit > floor && coverShare(img, t) >= KEEP_COVER) floor = Math.min(MAX_ITERS, img.limit);
+        if (img && img.final && img.limit > floor && coverShare(img, t) >= KEEP_COVER) {
+          floor = Math.min(MAX_ITERS, img.limit);
+          floorImg = img;
+        }
       }
     }
-    const limit = final ? limitFor(t) : Math.max(limitFor(t), floor);
+    // A final for a deeper view (zoom-in) starts from the image's last count
+    // that still helped (img.useful) and probes one doubling past it as usual;
+    // for a view as deep or shallower (zoom-out), at the count it showed, with
+    // no probe: that image already found where more stopped helping. Either
+    // way it starts right there (no doublings and stats readbacks on the way)
+    // and the count doesn't creep upward click after click.
+    const zoomIn = !!floorImg && floorImg.distance > t.distance;
+    if (final && zoomIn) floor = Math.min(floor, floorImg.useful);
+    const limit = Math.max(limitFor(t), floor);
+    const inherited = final && limit > limitFor(t) && !zoomIn;
     // A final restarted on the same view (onRef: a centered reference came)
     // keeps showing the old attempt's progress until it has caught up.
     const prev = job;
@@ -711,11 +723,14 @@ void main() {
       variant: fullStep > F32_MIN_STEP ? "f32" : "fe",
       limit, iterDone: 0, stage: "waitref", ref: null, centered: false, off: null,
       samples: null, range: null, prevInside: null, age: 0, frames: 0, overlay: restart,
-      workCi: restart ? prev.workCi : freeCi(front && front.ci, hold && hold.ci), doneOk: false, fence: null, rate: 0,
+      workCi: restart ? prev.workCi : freeCi(front && front.ci, hold && hold.ci, fade && !hold ? fade.ci : -1),
+      doneOk: false, fence: null, rate: 0,
       minLimit: Math.max(limit, floor, restart ? prev.minLimit : 0),
       showFrom: restart ? prev.iterDone : 0,   // iterations before the overlay is redrawn
+      inherited,
+      useful: inherited ? floorImg.useful : 0,  // see pollStats; inherited without a probe, pass on the source's
     };
-    fade = null;  // job.workCi is the texture the fade was drawing from
+    if (fade && (hold || job.workCi === fade.ci)) fade = null;  // its texture is needed
     if (final) effIter = limit;
     tryBegin(job);
     ensureRef(job);
@@ -895,9 +910,11 @@ void main() {
     if (j.final) {
       // Grow by resuming: probe one doubling, then keep doubling while the last
       // one still dropped the inside fraction by at least 0.005 (cpu.js).
-      // Below minLimit (startJob), keep doubling while anything is inside.
-      const grow = j.limit < MAX_ITERS && (j.limit < j.minLimit ? f > 0
-        : f > 0.002 && (j.prevInside === null || j.prevInside - f >= 0.005));
+      // Below minLimit (startJob), keep doubling while the inside fraction
+      // still falls at all (the image it replaces may have needed more).
+      const grow = j.limit < MAX_ITERS && (j.limit < j.minLimit
+        ? f > 0 && (j.prevInside === null || j.prevInside - f >= 0.0005)
+        : f > 0.002 && (j.prevInside === null ? !j.inherited : j.prevInside - f >= 0.005));
       if (grow) {
         j.prevInside = f;
         j.limit = Math.min(MAX_ITERS, j.limit * 2);
@@ -908,6 +925,9 @@ void main() {
         ensureRef(j);
         return;
       }
+      // The last doubling was a probe that didn't help: images inheriting
+      // from this one start from the count before it (no creeping upward).
+      if (j.prevInside !== null && f > 0.002 && j.limit / 2 >= j.minLimit) j.useful = j.limit / 2;
     }
     finish(j);
   }
@@ -915,6 +935,11 @@ void main() {
   function finish(j) {
     if (!j.range) j.range = lastRange;
     const before = lastRange;
+    // A draft that switches coloring kind (auto: orbit trap <-> escape time)
+    // can't blend its range in steps (blendRange): fade from what's on screen.
+    if (!j.final && before && j.range && before.smooth !== j.range.smooth && front && !hold && !reducedMotion) {
+      fade = { ci: front.ci, start: performance.now(), img: front };
+    }
     // A final replaces everything; a draft goes under the final it follows.
     if (j.final || !keepOn()) { hold = null; catchUp = 0; }
     else if (!hold && front && front.final) hold = front;
@@ -942,7 +967,7 @@ void main() {
   }
 
   const imageOf = (j) => ({ ci: j.workCi, w: j.w, h: j.h, center: j.t.center, distance: j.t.distance,
-                            geom: j.geom, final: j.final, limit: j.limit, range: j.range });
+                            geom: j.geom, final: j.final, limit: j.limit, useful: j.useful || j.limit, range: j.range });
 
   // Lets go of the held image (see `hold`) once drafts show the view better.
   function checkHold(cam) {
@@ -1065,24 +1090,25 @@ void main() {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    const drawFront = () => {
-      if (front) drawImage(front.ci, front, cam);
-      if (fade && front) {
-        const u = Math.min(1, (performance.now() - fade.start) / FADE_MS);
-        if (u < 1) drawImage(fade.ci, front, cam, 1 - u * u * (3 - 2 * u));
-        else fade = null;
-      }
+    const drawFade = () => {
+      if (!fade) return;
+      const u = Math.min(1, (performance.now() - fade.start) / FADE_MS);
+      if (u < 1) drawImage(fade.ci, fade.img, cam, 1 - u * u * (3 - 2 * u));
+      else fade = null;
     };
     // A draft in progress goes under the held image (or the final it is
-    // about to hold), a final over it.
+    // about to hold) and under fading old colors (already colored the new
+    // way, it would flicker through them); a final goes over everything.
     const overlay = job && job.overlay && job.stage !== "complete";
     const drawJob = () => drawImage(job.workCi, { w: job.w, h: job.h, center: job.t.center, distance: job.t.distance }, cam);
     if (overlay && !job.final && !hold && rangeKeeper() === front) {
       drawJob();
-      drawFront();
+      if (front) drawImage(front.ci, front, cam);
+      drawFade();
     } else {
-      drawFront();
+      if (front) drawImage(front.ci, front, cam);
       if (overlay && !job.final) drawJob();
+      drawFade();
     }
     if (hold) {
       const u = hold.fadeStart ? Math.min(1, (performance.now() - hold.fadeStart) / FADE_MS) : 0;
