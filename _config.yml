@@ -1,3 +1,4 @@
 exclude: ["Gemfile", "Gemfile.lock", "node_modules", "vendor",
           "mandelbrot/docs", "mandelbrot/tests", "mandelbrot/tools",
-          "mandelbrot/package.json", "mandelbrot/CLAUDE.md"]
+          "mandelbrot/package.json", "mandelbrot/CLAUDE.md", "mandelbrot/AGENTS.md",
+          "AGENTS.md", "CLAUDE.md"]

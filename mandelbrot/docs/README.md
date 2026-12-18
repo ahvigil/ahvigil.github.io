@@ -2,8 +2,9 @@
 
 Notes for working on `mandelbrot/` (the browser viewer at
 https://arthurvigil.com/mandelbrot/). Nothing under `docs/`, `tests/`,
-`tools/`, `package.json` or `CLAUDE.md` is published: `_config.yml` at the
-repo root excludes them from the Jekyll build.
+`tools/`, `package.json`, `AGENTS.md` or `CLAUDE.md` is published:
+`_config.yml` at the repo root excludes them from the Jekyll build.
+`AGENTS.md` holds the short rules for coding agents (`CLAUDE.md` imports it).
 
 ## Layout
 
