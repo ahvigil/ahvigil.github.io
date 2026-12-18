@@ -363,15 +363,18 @@ void main() {
     const sf = [fbo([s0[0], s1[0], s2[0]]), fbo([s0[1], s1[1], s2[1]])];
     const cf = [fbo([color[0]]), fbo([color[1]])];
     T = { w, h, s0, s1, s2, color, sf, cf };
-    if (sf.includes(null) || cf.includes(null)) return fail();
+    if (sf.includes(null) || cf.includes(null)) return fail("couldn't create render targets");
     cur = 0;
     dirty = true;
     return true;
   }
 
-  function fail() {
+  // Gives up on the GPU for this page: the page switches to the CPU and
+  // tells the viewer why (api.reason).
+  function fail(reason) {
     if (!available) return false;
     available = api.available = false;
+    api.reason = reason;
     if (typeof setRenderer === "function" && typeof rendererPref !== "undefined") setRenderer(rendererPref);
     return false;
   }
@@ -987,7 +990,8 @@ void main() {
         alpha: false, antialias: false, depth: false, stencil: false,
         powerPreference: "high-performance",
       });
-      if (!gl || !gl.getExtension("EXT_color_buffer_float")) return;
+      if (!gl) { api.reason = "WebGL2 not supported"; return; }
+      if (!gl.getExtension("EXT_color_buffer_float")) { api.reason = "float rendering not supported"; return; }
       timerExt = gl.getExtension("EXT_disjoint_timer_query_webgl2");
       progs.f32 = program(FS_F32);
       progs.fe = program(FS_FE);
@@ -999,7 +1003,7 @@ void main() {
       const f = fbo([a, b]);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.deleteTexture(a); gl.deleteTexture(b);
-      if (!f) return;
+      if (!f) { api.reason = "float rendering not supported"; return; }
       gl.deleteFramebuffer(f);
       lutTex = tex2d(gl.RGB8, lutSize, 1, gl.NEAREST);
       qTex = tex2d(gl.RG32F, 257, 1, gl.NEAREST);
@@ -1007,14 +1011,19 @@ void main() {
       gl.bindVertexArray(gl.createVertexArray());
       available = true;
       canvas.addEventListener("webglcontextlost", (e) => {
-        e.preventDefault();
+        e.preventDefault();  // lets the browser restore it later
         lost = true;
-        fail();
+        fail("GPU context lost");
       });
+      // Rebuilding every program, texture and reference in place is a lot of
+      // code for a rare event; the URL holds the view while exploring, so
+      // reloading puts the viewer back on the GPU (the tour picks a new stop).
+      canvas.addEventListener("webglcontextrestored", () => window.location.reload());
       uploadLut(pendingLut || (typeof LUT !== "undefined" ? LUT : null) || new Uint8ClampedArray(lutSize * 3));
     } catch (err) {
       console.warn("gpu renderer unavailable:", err);
       available = false;
+      api.reason = /^(shader|link):/.test(err.message) ? "shader failed to compile" : "WebGL error";
     }
     api.available = available;
   }
@@ -1022,6 +1031,7 @@ void main() {
   const api = {
     name: "gpu",
     available: false,
+    reason: "",          // why it isn't available, for the viewer
     canvas,
     init,
     resize(w, h) {

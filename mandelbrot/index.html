@@ -274,10 +274,21 @@ const target = () => ({ center, distance: view[2], maxColor: view[3] });
 // --- setters (shared by keys and the settings dialog) ------------------------------
 
 // Picks the renderer: "auto" (GPU if available), "gpu" or "cpu".
+// A one-time HUD line when the GPU renderer isn't available and the page
+// falls back to the CPU without being asked to (see updateHud).
+let notice = "", noticeUntil = 0;
+
 function setRenderer(pref) {
   rendererPref = pref;
   if (!rendererParam) store("mb-renderer", pref);
   const next = pref !== "cpu" && gpuRenderer.available ? gpuRenderer : cpuRenderer;
+  if (next === cpuRenderer && pref !== "cpu" && !notice) {
+    notice = `GPU unavailable (${gpuRenderer.reason || "unknown reason"}): using the CPU renderer, ` +
+      `slower and without dives. ${touch() ? "Settings → hi-res" : "h: hi-res"} for deep zooms.`;
+    noticeUntil = performance.now() + 10000;
+    // At load the first updateHud comes later; after a mid-session failure, show it now.
+    if (camera.cam) setTimeout(() => updateHud("", 10000));
+  }
   if (next !== renderer) {
     renderer.canvas.hidden = true;
     renderer.stop();
@@ -397,6 +408,10 @@ function zoomText() {
 }
 
 function updateHud(extra = "", ms) {
+  if (notice && performance.now() < noticeUntil) {
+    extra = `\n${notice}${extra}`;
+    ms = Math.max(ms || 0, noticeUntil - performance.now());
+  }
   if (mode === "explore") {
     const keys = touch()
       ? "tap: zoom in  drag: pan  pinch: zoom  ▶: back to the tour"
@@ -614,7 +629,7 @@ settings.init();
 setRenderer(rendererPref);
 resize();
 show(view);
-updateHud("", 8000);
+updateHud("", notice ? 10000 : 8000);
 </script>
 </body>
 </html>

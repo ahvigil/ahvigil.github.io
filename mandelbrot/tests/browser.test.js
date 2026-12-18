@@ -339,6 +339,40 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
     });
 
     const gpu = await page.evaluate("gpuRenderer.available");
+
+    await t.test("without WebGL2 the page says why it uses the CPU renderer", async () => {
+      const hook = await page.send("Page.addScriptToEvaluateOnNewDocument", { source:
+        "{ const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, ...a) { return k === 'webgl2' ? null : g.call(this, k, ...a); }; }" });
+      try {
+        page.errors.length = 0;
+        await page.send("Page.navigate", { url: `${base}?location=1&once` });
+        await sleep(800);
+        assert.equal(await page.evaluate("renderer.name"), "cpu");
+        assert.match(await page.evaluate("hud.textContent"), /GPU unavailable \(WebGL2 not supported\): using the CPU renderer/);
+        assert.deepEqual(page.errors, []);
+      } finally {
+        await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: hook.result.identifier });
+      }
+      // Choosing the CPU isn't a fallback: no notice.
+      await page.send("Page.navigate", { url: `${base}?location=1&once&renderer=cpu` });
+      await sleep(800);
+      assert.doesNotMatch(await page.evaluate("hud.textContent"), /GPU unavailable/);
+    });
+
+    await t.test("a lost GPU context falls back with a notice; restoring it reloads the view", { skip: !gpu && "no WebGL2 here" }, async () => {
+      await render(page, `${base}?at=-0.75,0.1,0.01`);
+      assert.equal(await page.evaluate("renderer.name"), "gpu");
+      await page.evaluate(`window.__lose = gpuRenderer.canvas.getContext("webgl2").getExtension("WEBGL_lose_context");
+        window.__lose.loseContext(); window.__before = 1; true`);
+      await sleep(500);
+      assert.equal(await page.evaluate("renderer.name"), "cpu");
+      assert.match(await page.evaluate("hud.textContent"), /GPU unavailable \(GPU context lost\)/);
+      await page.evaluate("window.__lose.restoreContext(); true");
+      await sleep(1500);
+      assert.equal(await page.evaluate("typeof window.__before"), "undefined", "page reloaded");
+      assert.equal(await page.evaluate("renderer.name"), "gpu");
+      assert.equal(await page.evaluate("new URLSearchParams(location.search).get('at')"), "-0.75,0.1,0.01");
+    });
     await t.test("GPU renders below a 1e-30 pixel step (the FS_FE shader)", { skip: !gpu && "no WebGL2 here" }, async () => {
       page.errors.length = 0;
       await render(page, `${base}?at=-0.75,0.1,1e-28&once`);

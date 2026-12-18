@@ -99,7 +99,8 @@ const settings = (() => {
     els.renderer.value = rendererPref;
     els.renderer.querySelector("[value=gpu]").disabled = !gpuOk;
     if (!gpuOk && els.renderer.value === "gpu") els.renderer.value = "auto";
-    els.rendererNote.textContent = (gpuOk ? "" : "GPU unavailable. ") + "Active: " + renderer.name;
+    els.rendererNote.textContent = (gpuOk ? "" : `GPU unavailable (${gpuRenderer.reason || "unknown reason"}). `) +
+      "Active: " + renderer.name;
     const gpuActive = renderer.name === "gpu";
     els.hires.value = hiRes ? "1" : "0";
     els.hires.disabled = gpuActive;
