@@ -20,7 +20,8 @@ has its own `mandelbrot/AGENTS.md`. Read that before working there.
 - Commit tested changes straight to `master` and push; there are no pull
   requests or branches for routine work.
 - Run one git command per shell call (no `git add ... && git commit ...`).
-- Commit messages: `Area: what changed` (e.g. `Mandelbrot: share button`),
-  then a body saying why, in plain sentences.
+- Commit messages: Conventional Commits, `type(scope): summary` (e.g.
+  `feat(mandelbrot): share button`, `fix(mandelbrot): ...`; types feat, fix,
+  perf, test, docs, chore), then a body saying why, in plain sentences.
 - Don't commit secrets or local settings (`.claude/settings.local.json`,
   `.env` and the like).
