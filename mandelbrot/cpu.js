@@ -51,7 +51,12 @@ onmessage = (e) => {
   let front = null, back = null;
   let dirty = true, lastCam = null;
 
+  // Started on the first render, not at load: most pages use the GPU
+  // renderer and never need them.
+  let started = false;
   function startWorkers() {
+    if (started) return;
+    started = true;
     try {
       const url = URL.createObjectURL(new Blob([WORKER_SRC], { type: "text/javascript" }));
       const count = Math.max(1, Math.min(navigator.hardwareConcurrency || 4, 12));
@@ -212,6 +217,7 @@ onmessage = (e) => {
   // front. Sampling (iterations, color range) runs in the workers first; the
   // previous image stays on screen meanwhile.
   function render(t) {
+    startWorkers();
     if (cancel) cancel();
     const key = keyOf(t);
     const width = canvas.width, height = canvas.height;
@@ -292,7 +298,7 @@ onmessage = (e) => {
     name: "cpu",
     available: true,
     canvas,
-    init() { startWorkers(); },
+    init() {},  // workers start on the first render (startWorkers)
     resize(w, h) {
       canvas.width = w;
       canvas.height = h;

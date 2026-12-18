@@ -101,6 +101,14 @@ finished them by overshooting the frame budget, which caused visible stalls.
   other GPUs. Method: settle a stop with `?once&renderer=gpu`, then time
   `renderer.stop(); camera.refresh()` until `renderer.status().done`
   (`camera.refresh()` alone doesn't restart a finished final).
+- **Deferring shader status checks** (2026-12): submitting all compiles and
+  links at init and checking `LINK_STATUS` only when a program is first used
+  (FS_FE lazily, with `KHR_parallel_shader_compile`), plus one shared vertex
+  shader. On Apple M5 Pro with the GPU program caches disabled, init finished
+  7-9 ms sooner, but the first colored image and the final weren't
+  measurably sooner (run-to-run spread +-30-50 ms): the wait just moves to
+  the first draw. Might matter on Windows/ANGLE-D3D, where looping shaders
+  compile slowly; not measured there.
 
 ## Follow-ups / not verified
 

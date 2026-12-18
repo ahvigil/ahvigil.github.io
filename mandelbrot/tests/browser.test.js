@@ -317,6 +317,30 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
     });
 
     const gpu = await page.evaluate("gpuRenderer.available");
+    await t.test("GPU renders below a 1e-30 pixel step (the FS_FE shader)", { skip: !gpu && "no WebGL2 here" }, async () => {
+      page.errors.length = 0;
+      await render(page, `${base}?at=-0.75,0.1,1e-28&once`);
+      assert.equal(await page.evaluate("renderer.name"), "gpu");
+      assert.deepEqual(page.errors, []);
+    });
+
+    await t.test("CPU workers start only when the CPU renderer renders", async () => {
+      // Worker is wrapped before the page's scripts run, to count new ones.
+      const hook = await page.send("Page.addScriptToEvaluateOnNewDocument", { source:
+        "window.__workers = 0; { const W = Worker; window.Worker = class extends W { constructor(...a) { super(...a); window.__workers++; } }; }" });
+      try {
+        if (gpu) {
+          await render(page, `${base}?location=1&once`);
+          assert.equal(await page.evaluate("renderer.name"), "gpu");
+          assert.equal(await page.evaluate("__workers"), 1, "only the reference-orbit worker");
+        }
+        await render(page, `${base}?location=1&once&renderer=cpu`);
+        assert.ok(await page.evaluate("__workers") > 1, "CPU workers started");
+      } finally {
+        await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: hook.result.identifier });
+      }
+    });
+
     for (const view of VIEWS) {
       await t.test(`GPU matches CPU inside the set: ${view.name}`, { skip: !gpu && "no WebGL2 here" }, async () => {
         page.errors.length = 0;
