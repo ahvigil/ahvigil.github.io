@@ -69,6 +69,12 @@ test("decimal text round-trips through big numbers", () => {
   assert.ok(Math.abs(bigToDouble(bigSub(b, a)) - 0.2) < 1e-15);
 });
 
+test("bigFromString refuses huge exponents instead of throwing or hanging", () => {
+  for (const s of ["0e999999999", "1e-99999999", "1e401", "1e-401"]) assert.equal(bigFromString(s, 128), null, s);
+  assert.equal(bigToDouble(bigFromString("1.5e-300", 1100)), 1.5e-300);
+  assert.equal(bigToDouble(bigFromString("-2e0", 128)), -2);
+});
+
 test("extendReference matches naive iteration at every tour stop", () => {
   for (const [i, stop] of LOCATIONS.entries()) {
     const c = centerOf(stop);

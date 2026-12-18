@@ -209,6 +209,29 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
         `target ${r.target} should be on-screen ${r.onScreen} / 4 (next stop was ${r.stop})`);
     });
 
+    await t.test("bad ?at= values are ignored and the tour runs", async () => {
+      // Huge exponents on x or y are still numbers (zero here), so those views
+      // show; they just mustn't throw or hang while being read exactly.
+      for (const at of ["0e999999999,0,1", "1e-99999999,0,1"]) {
+        page.errors.length = 0;
+        await page.send("Page.navigate", { url: `${base}?at=${at}` });
+        await sleep(800);
+        assert.deepEqual(page.errors, [], `?at=${at}`);
+        assert.equal(await page.evaluate("view[0] === 0 && view[2] === 1"), true, `?at=${at}`);
+      }
+      for (const at of ["0,0,0", "0,0,-1", "0,0,1e-320", "0,0,100"]) {
+        page.errors.length = 0;
+        await page.send("Page.navigate", { url: `${base}?at=${at}` });
+        await sleep(800);
+        assert.deepEqual(page.errors, [], `?at=${at}`);
+        const s = JSON.parse(await page.evaluate("JSON.stringify({ tour: locations === TOUR, once, mode })"));
+        assert.deepEqual(s, { tour: true, once: false, mode: "tour" }, `?at=${at}`);
+      }
+      await page.send("Page.navigate", { url: `${base}?at=-0.75,0.1,1e-5` });
+      await sleep(800);
+      assert.equal(await page.evaluate("locations === TOUR"), false, "a valid ?at= still shows that view");
+    });
+
     await t.test("tour order: each round visits every stop once, neighbors apart", async () => {
       const bad = await page.evaluate(`(() => {
         const problems = [];

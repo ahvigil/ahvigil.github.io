@@ -325,6 +325,7 @@ const camera = (() => {
   }
 
   const api = {
+    MAX_DISTANCE,       // zoom-out limit, for the page's own checks
     cam: null,          // { center: { x, y } (big), distance } on screen now
     target: null,       // { center, distance, maxColor } the page asked for
     onRendered: null,   // set by the page: final target finished rendering

@@ -178,7 +178,10 @@ const TOUR_CENTERS = LOCATIONS.map(([x, y, d]) => {
   return { x: big(x), y: big(y) };
 });
 let centers = TOUR_CENTERS;
-if (at.length >= 3 && at.length <= 4 && at.every(Number.isFinite)) {
+// A depth outside what the renderers can show (or one that isn't positive)
+// is ignored like any other bad value: the tour runs instead.
+if (at.length >= 3 && at.length <= 4 && at.every(Number.isFinite) &&
+    at[2] >= 1e-290 && at[2] <= camera.MAX_DISTANCE) {
   locations = [[at[0], at[1], at[2], at[3] || 256]];
   // Keep every digit given: ?at= may be deeper than doubles can represent.
   const bits = precisionFor(at[2] / 3 / 8192);

@@ -435,6 +435,9 @@ function bigFromDouble(v, e) {
 function bigFromString(text, e) {
   const match = /^\s*([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?\s*$/i.exec(text);
   if (!match || !(match[2] + (match[3] || ""))) return null;
+  // Real coordinates need nothing near this; a huge exponent would build an
+  // enormous power of ten (a throw, or a hang for negative ones).
+  if (match[4] && Math.abs(parseInt(match[4], 10)) > 400) return null;
   const digits = BigInt(match[2] + (match[3] || ""));
   const exp10 = parseInt(match[4] || "0", 10) - (match[3] || "").length;
   let m;
