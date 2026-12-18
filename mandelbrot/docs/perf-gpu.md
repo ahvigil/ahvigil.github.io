@@ -90,6 +90,17 @@ finished them by overshooting the frame budget, which caused visible stalls.
   about 0.2 ms, and it would make quantiles noisier (a visual risk).
 - **Skipping identical `useRange` uploads:** it is already skipped when the
   range object is the same, and blended draft ranges differ every time anyway.
+- **One reference fetch per iteration instead of two** (2026-12): `FS_F32`
+  and `FS_FE` fetch `refAt(m)` at the top of each step, the same texel as the
+  previous step's `refAt(m + 1)`. Carrying `Z = Zn.xy` across steps (zero on
+  rebase) gave bit-identical images but was 3-6% *slower* on Apple M5 Pro
+  (ANGLE Metal, 3200x2000): medians 1081 -> 1143 ms (stop 2), 396 -> 413 ms
+  (stop 4), 516 -> 532 ms (stop 10), 15 interleaved runs each. Likely the
+  texture cache already serves the repeat fetch, and carrying Z puts the
+  next fetch's latency on the loop's dependency chain. Not re-measured on
+  other GPUs. Method: settle a stop with `?once&renderer=gpu`, then time
+  `renderer.stop(); camera.refresh()` until `renderer.status().done`
+  (`camera.refresh()` alone doesn't restart a finished final).
 
 ## Follow-ups / not verified
 
