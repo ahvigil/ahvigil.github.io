@@ -104,7 +104,7 @@ async function waitFor(page, expr, what, timeoutMs = 30000) {
 // True once the page's script has run to the end (its last steps set the
 // camera and fill in the HUD).
 const READY = `document.readyState === "complete" && (() => {
-  try { return !!camera.cam && hud.textContent !== ""; } catch (err) { return false; } })()`;
+  try { return !!camera.cam && hudText.textContent !== ""; } catch (err) { return false; } })()`;
 
 // Navigates to url and waits until the new page has started up. The marker
 // keeps the old document from passing for the new one.
@@ -119,7 +119,7 @@ async function render(page, url, timeoutMs = 90000) {
   await load(page, url);
   await waitFor(page, "rendered", `rendering ${url}`, timeoutMs);
   await sleep(600);  // color fade
-  await page.evaluate(`hud.style.display = "none";
+  await page.evaluate(`hud.style.display = "none"; hudBadge.style.display = "none";
     for (const el of document.querySelectorAll("#mb-bar")) el.style.display = "none"; true`);
   await sleep(100);
   const shot = await page.send("Page.captureScreenshot", { format: "png" });
@@ -337,6 +337,31 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       const worst = Math.max(...jumps);
       assert.ok(worst < 0.12, `a frame changed ${(100 * worst).toFixed(1)}% of its pixels`);
       assert.deepEqual(page.errors, []);
+    });
+
+    await t.test("the info panel minimizes to a badge, stays so, and ?hud=0 hides it", async () => {
+      const state = `JSON.stringify({ shown: hud.classList.contains("show"), badge: !hudBadge.hidden })`;
+      await load(page, `${base}?location=1&once`);
+      assert.deepEqual(JSON.parse(await page.evaluate(state)), { shown: true, badge: false });
+      await page.evaluate(`document.getElementById("hud-min").click(); true`);
+      assert.deepEqual(JSON.parse(await page.evaluate(state)), { shown: false, badge: true });
+      // Remembered across a reload; routine updates stay hidden.
+      await load(page, `${base}?location=1&once`);
+      assert.deepEqual(JSON.parse(await page.evaluate(state)), { shown: false, badge: true });
+      // A message still shows, then it goes back to the badge.
+      await page.evaluate(`updateHud("   link copied", 300); true`);
+      assert.deepEqual(JSON.parse(await page.evaluate(state)), { shown: true, badge: false });
+      await waitFor(page, "!hud.classList.contains('show') && !hudBadge.hidden", "the badge to come back");
+      // The badge restores it (and that's remembered too).
+      await page.evaluate(`hudBadge.click(); true`);
+      assert.deepEqual(JSON.parse(await page.evaluate(state)), { shown: true, badge: false });
+      // ?hud=0: nothing at all, messages included; i brings it back.
+      await load(page, `${base}?location=1&once&hud=0`);
+      await page.evaluate(`updateHud("   link copied"); true`);
+      assert.deepEqual(JSON.parse(await page.evaluate(state)), { shown: false, badge: false });
+      await page.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "i" })); true`);
+      assert.deepEqual(JSON.parse(await page.evaluate(state)), { shown: true, badge: false });
+      await page.evaluate(`store("mb-hud", ""); true`);
     });
 
     await t.test("tour order: each round visits every stop once, neighbors apart", async () => {

@@ -19,7 +19,11 @@ at the default speed.
 
 The panel at the bottom right (the HUD) shows the stop number, its name and
 the current magnification. It fades out after a few seconds and comes back
-when you move the mouse or press a key.
+when you move the mouse or press a key. Its – button (or `i`) shrinks it to
+a small `i` badge, which stays that way on later visits; tap the badge (or
+press `i`) to bring it back. Minimized, it still shows short messages like
+"link copied". Add `?hud=0` to the address for a clean screen with no panel
+at all.
 
 | Key | Action |
 |---|---|
@@ -28,6 +32,7 @@ when you move the mouse or press a key.
 | ← | Previous stop |
 | `r` | Restart the built-in tour from the whole set |
 | `s` | Open settings |
+| `i` | Minimize or restore the info panel |
 
 The button bar at the bottom left (‹ ▶ › ⤴ ⚙) does the same as ←, Space, →,
 `c` and `s`. It shows when you move the mouse; on touch screens it is always
@@ -135,6 +140,7 @@ aren't valid are ignored.
 | `speed=slow\|relaxed\|brisk\|fast` | Camera speed |
 | `dive=0` | Cut between stops instead of diving |
 | `keep=0\|1` | Keep sharp pixels while zooming (default 1) |
+| `hud=0` | No info panel or messages for this visit (`i` brings it back) |
 | `palette=NAME` | ultra, fire, ice, neon, mono, sunset, forest, copper, aurora, spectrum, terminal |
 | `color=auto\|trap\|escape` | Coloring |
 | `map=equal\|blend\|bands\|cycles` | Escape-time mapping |

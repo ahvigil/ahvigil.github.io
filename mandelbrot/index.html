@@ -43,9 +43,29 @@
     pointer-events: none;
   }
   #hud.show { opacity: 1; transition: none; }
+  /* Minimize button (top right of the panel) and the badge that restores it.
+     Only these take clicks; the rest of the panel lets them through. */
+  #hud { padding-right: 26px; }
+  #hud-min, #hud-badge {
+    border: 0; border-radius: 3px; padding: 0; cursor: pointer;
+    background: rgba(0, 0, 0, 0.85); color: #bbb;
+    font: 12px/1 ui-monospace, Menlo, Consolas, monospace;
+    touch-action: manipulation;
+  }
+  #hud-min { position: absolute; top: 2px; right: 2px; width: 20px; height: 18px; pointer-events: none; }
+  #hud.show #hud-min { pointer-events: auto; }
+  #hud-badge { position: fixed; right: 12px; bottom: 10px; width: 24px; height: 22px; }
+  #hud-min:hover, #hud-badge:hover { color: #fff; }
+  #hud-badge[hidden] { display: none; }
+  @media (pointer: coarse) {
+    #hud { padding-right: 34px; }
+    #hud-min { width: 28px; height: 26px; font-size: 14px; }
+    #hud-badge { width: 32px; height: 30px; font-size: 14px; }
+  }
   /* Narrow screens: the tour buttons take the bottom edge. */
   @media (max-width: 640px) {
     #hud { top: 10px; bottom: auto; left: 12px; right: 12px; max-width: none; }
+    #hud-badge { top: 10px; bottom: auto; }
   }
   @media (prefers-reduced-motion: reduce) { #hud { transition: none; } }
   .sr-only {
@@ -59,7 +79,8 @@
   <canvas id="gl" hidden></canvas>
   <canvas id="cpu"></canvas>
 </div>
-<div id="hud"></div>
+<div id="hud"><span id="hud-text"></span><button type="button" id="hud-min" aria-label="Minimize the info panel" title="Minimize (i)">–</button></div>
+<button type="button" id="hud-badge" aria-label="Show the info panel" title="Show the info panel (i)" hidden>i</button>
 <div id="announce" class="sr-only" aria-live="polite"></div>
 <script src="core.js"></script>
 <script src="cpu.js"></script>
@@ -77,6 +98,8 @@
  *           space = pause, n / right arrow = next, left arrow = previous,
  *           r = restart the built-in tour at a random stop
  * Anywhere: p = next palette (remembered), a = toggle auto color range,
+ *           i = minimize / restore the info panel (remembered; ?hud=0 hides
+ *           it for the visit, messages included),
  *           h = toggle high-resolution (perturbation) mode,
  *           o = coloring: auto -> orbit trap -> escape time,
  *           c = share a link to this view (shareUrl; the share button too),
@@ -103,7 +126,7 @@
  *                 ?color=auto|trap|escape ?map=equal|blend|bands|cycles
  *                 ?renderer=auto|gpu|cpu (?gpu=0 = cpu) ?scale=N (iteration
  *                 multiplier, 1/8 to 16) ?speed=slow|relaxed|brisk|fast|N
- *                 ?dive=0|1 ?keep=0|1 (keep the sharper settled image on screen
+ *                 ?hud=0 (no info panel this visit) ?dive=0|1 ?keep=0|1 (keep the sharper settled image on screen
  *                 while zooming, until the new one is as good; default 1)
  */
 /*
@@ -395,11 +418,37 @@ function colorInfo() {
   return `${palette}, ${colorMode} color: ${coloring}, ${precision}`;
 }
 
-function showHud(text, sticky = false, ms = 3000) {
-  hud.textContent = text;
-  hud.classList.add("show");
+// The info panel can be minimized to a badge (the – button or i,
+// remembered) or turned off for the visit (?hud=0; i brings it back).
+// Minimized, it still shows one-off messages briefly (important: link
+// copied, max zoom, the GPU notice), then goes back to the badge.
+const hudText = document.getElementById("hud-text");
+const hudBadge = document.getElementById("hud-badge");
+let hudMin = stored("mb-hud") === "min";
+let hudOff = params.get("hud") === "0";
+
+function showHud(text, sticky = false, ms = 3000, important = false) {
+  hudText.textContent = text;
   clearTimeout(hudTimer);
-  if (!sticky) hudTimer = setTimeout(() => hud.classList.remove("show"), ms);
+  if (hudOff || (hudMin && !important)) {
+    hud.classList.remove("show");
+  } else {
+    hud.classList.add("show");
+    if (hudMin) sticky = false;  // a message: show it, then back to the badge
+    if (!sticky) hudTimer = setTimeout(() => { hud.classList.remove("show"); syncBadge(); }, ms);
+  }
+  syncBadge();
+}
+
+function syncBadge() {
+  hudBadge.hidden = hudOff || !hudMin || hud.classList.contains("show");
+}
+
+function setHudMin(on) {
+  hudMin = on;
+  hudOff = false;
+  store("mb-hud", on ? "min" : "");
+  updateHud();
 }
 
 const touch = () => !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
@@ -415,19 +464,20 @@ function updateHud(extra = "", ms) {
     extra = `\n${notice}${extra}`;
     ms = Math.max(ms || 0, noticeUntil - performance.now());
   }
+  const important = extra !== "";  // a message, not routine state
   if (mode === "explore") {
     const keys = touch()
       ? "tap: zoom in  drag: pan  pinch: zoom  ▶: back to the tour"
-      : "click: in  shift-click: out  wheel: zoom  drag: pan  p: palette  a: auto color\n" +
+      : "click: in  shift-click: out  wheel: zoom  drag: pan  p: palette  a: auto color  i: hide\n" +
         "[ ]: color range  - +: iterations  h: hi-res  o: coloring  c: link  s: settings  r: reset";
     showHud(`${coords()}   iterations ${renderer.status().effectiveIterations}   ${colorInfo()}${extra}\n` +
-            `tour paused: ${touch() ? "▶" : "space or esc"} to resume\n${keys}`, true);
+            `tour paused: ${touch() ? "▶" : "space or esc"} to resume\n${keys}`, true, ms, important);
   } else {
     const moving = camera.animating();
     const state = paused ? "  (paused)" : "";
-    const keys = touch() ? "" : "\nspace: pause  ← →: previous/next  click: explore  c: link  s: settings";
+    const keys = touch() ? "" : "\nspace: pause  ← →: previous/next  click: explore  c: link  s: settings  i: hide";
     showHud(`${pos + 1}/${n}  ${moving ? "→ " : ""}${names[current]}\n${zoomText()}${state}${extra}${keys}`,
-            paused || moving, ms);
+            paused || moving, ms, important);
   }
   settings.update();
 }
@@ -613,6 +663,7 @@ document.addEventListener("keydown", (e) => {
       break;
     case "s": settings.open(); break;
     case "r": resetTour(); break;
+    case "i": setHudMin(hudOff ? false : !hudMin); break;
   }
 });
 
@@ -623,6 +674,10 @@ window.addEventListener("resize", () => {
 });
 
 // --- start -------------------------------------------------------------------------
+
+for (const [b, on] of [[document.getElementById("hud-min"), true], [hudBadge, false]]) {
+  b.addEventListener("click", (e) => { e.stopPropagation(); setHudMin(on); });
+}
 
 cpuRenderer.init();
 gpuRenderer.init();
