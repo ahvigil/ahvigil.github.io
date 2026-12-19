@@ -109,8 +109,9 @@
  *           - + = halve/double iterations, esc = back
  *
  * Iterations rise automatically with zoom depth; ?iterations sets the floor.
- * Colors come from mb.py's orbit trap; when that goes flat at deep zooms,
- * they switch automatically to smooth escape time (o or ?color= forces one).
+ * Colors default to smooth escape time with log cycles (?color=auto picks the
+ * orbit trap from mb.py until it goes flat at deep zooms, then escape time;
+ * o or ?color= forces one).
  *
  * Low resolution iterates every pixel in 64-bit floats, which runs out of
  * precision around distance 1e-13. High resolution uses perturbation theory:
@@ -248,11 +249,11 @@ let holdTimer = 0, hudTimer = 0, saveTimer = 0;
 let rendered = false;
 let autoRange = params.get("auto") !== "0";  // stretch colors to what's on screen
 const COLOR_MODES = ["auto", "trap", "escape"];  // orbit trap, escape time, or pick
-let colorMode = COLOR_MODES.includes(params.get("color")) ? params.get("color") : "auto";
+let colorMode = COLOR_MODES.includes(params.get("color")) ? params.get("color") : "escape";
 // How escape times map onto the palette: equal area (histogram equalized),
 // a blend with a log scale, ping-pong bands, or log cycles (see renderBand).
 const COLOR_MAPS = ["equal", "blend", "bands", "cycles"];
-let colorMap = [params.get("map"), stored("mb-colormap")].find((m) => COLOR_MAPS.includes(m)) || "equal";
+let colorMap = [params.get("map"), stored("mb-colormap")].find((m) => COLOR_MAPS.includes(m)) || "cycles";
 // Camera speed (e-folds per second at peak, see camera.js) and the minimum
 // click-zoom and dive durations it may stretch.
 let anim = { clickMs: 500, dive: true, diveMs: 4000, speed: 2, keep: true };
@@ -379,8 +380,8 @@ function shareUrl() {
   if (mode === "explore" || locations !== TOUR) q.set("at", coords().split(" ").join(","));
   else q.set("location", String(current));
   if (palette !== "ultra") q.set("palette", palette);
-  if (colorMap !== "equal") q.set("map", colorMap);
-  if (colorMode !== "auto") q.set("color", colorMode);
+  if (colorMap !== "cycles") q.set("map", colorMap);
+  if (colorMode !== "escape") q.set("color", colorMode);
   if (!autoRange) q.set("auto", "0");
   if (hiRes) q.set("hd", "1");
   return `${window.location.origin}${window.location.pathname}?${q.toString().replace(/%2C/g, ",")}`;
@@ -511,7 +512,7 @@ function saveState() {
   }
   if (hiRes) q.set("hd", "1"); else q.delete("hd");
   if (autoRange) q.delete("auto"); else q.set("auto", "0");
-  if (colorMode === "auto") q.delete("color"); else q.set("color", colorMode);
+  if (colorMode === "escape") q.delete("color"); else q.set("color", colorMode);
   if (q.has("map")) q.set("map", colorMap);
   if (!once) q.delete("once");
   if (q.has("palette")) q.set("palette", palette);

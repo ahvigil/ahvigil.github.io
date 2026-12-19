@@ -143,8 +143,8 @@ aren't valid are ignored.
 | `keep=0\|1` | Keep sharp pixels while zooming (default 1) |
 | `hud=0` | No info panel or messages for this visit (`i` brings it back) |
 | `palette=NAME` | ultra, fire, ice, neon, mono, sunset, forest, copper, aurora, spectrum, terminal |
-| `color=auto\|trap\|escape` | Coloring |
-| `map=equal\|blend\|bands\|cycles` | Escape-time mapping |
+| `color=auto\|trap\|escape` | Coloring (default escape) |
+| `map=equal\|blend\|bands\|cycles` | Escape-time mapping (default cycles) |
 | `auto=0` | Fixed color range |
 | `iterations=N` | Minimum iteration count (default 500) |
 | `scale=N` | Iteration multiplier, 1/8 to 16 |

@@ -323,7 +323,7 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       assert.deepEqual(JSON.parse(await page.evaluate("JSON.stringify({ at: coords().split(' ').join(','), palette, colorMap, autoRange })")),
         { at: u.searchParams.get("at"), palette: "fire", colorMap: "bands", autoRange: false });
       // Leave the stored preferences as the other tests expect them.
-      await page.evaluate(`setPalette("ultra"); setColorMap("equal"); setAutoRange(true); true`);
+      await page.evaluate(`setPalette("ultra"); setColorMap("cycles"); setAutoRange(true); true`);
     });
 
     await t.test("a shift-click zoom-out keeps the sharp image: no frame jumps", { skip: !(await page.evaluate("gpuRenderer.available")) && "no WebGL2 here" }, async () => {
@@ -350,7 +350,9 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       // count dropped to the base one in one step: the filaments around the
       // held image turned black and the rest went dark (about 0.2 of the
       // pixels in one frame; master 0.18-0.23, with this fix 0.02 here). See gpu.js startJob, KEEP_UPPER.
-      await render(page, `${base}?color=escape&at=-1.77644033,-0.002499864,0.0000212,3`);
+      // map=equal: the default log cycles are high-frequency bands, so
+      // reprojecting a held image shifts many pixels by itself.
+      await render(page, `${base}?color=escape&map=equal&at=-1.77644033,-0.002499864,0.0000212,3`);
       await page.evaluate(JUMP_HOOK);
       for (let i = 0; i < 25; i++) {
         await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 420, y: 240, deltaX: 0, deltaY: 60 });
@@ -431,7 +433,7 @@ test("mandelbrot page in headless Chrome", { skip: !CHROME && "Chrome not found 
       assert.ok(d.speed > 0 && d.speed !== 6);
       assert.ok(["auto", "gpu", "cpu"].includes(d.r));
       assert.ok(["equal", "blend", "bands", "cycles"].includes(d.map));
-      assert.equal(d.color, "auto");
+      assert.equal(d.color, "escape");
       assert.ok(d.palette !== "nope");
     });
 
